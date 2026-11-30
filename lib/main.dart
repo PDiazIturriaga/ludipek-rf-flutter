@@ -186,7 +186,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.11.27.2';
+const String kVersionApp = '2026.11.30.1';
 
 /// Devuelve la versión mínima exigida por el servidor, o null si no se pudo consultar.
 Future<String?> versionMinimaServidor() async {
@@ -1962,6 +1962,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
       'sku': _skuDirigidoActivo,
       'texto': _txtSkuCiclicoDirigido.text,
       'estados': _estadoAuditoriaPorId.map((k, v) => MapEntry('$k', v)),
+      'motivos': _motivoIncidenciaPorId.map((k, v) => MapEntry('$k', v)),
       'items': _itemsAuditadosSkuMemoria.map((k, v) => MapEntry('$k', v)),
       'filas': _ubicacionesSkuDirigido,
       'guardado': DateTime.now().toIso8601String(),
@@ -2010,6 +2011,11 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
         _estadoAuditoriaPorId
           ..clear()
           ..addAll(Map<String, dynamic>.from((c['estados'] as Map?) ?? {})
+              .map((k, val) => MapEntry(int.tryParse(k) ?? -1, val.toString()))
+            ..remove(-1));
+        _motivoIncidenciaPorId
+          ..clear()
+          ..addAll(Map<String, dynamic>.from((c['motivos'] as Map?) ?? {})
               .map((k, val) => MapEntry(int.tryParse(k) ?? -1, val.toString()))
             ..remove(-1));
         _itemsAuditadosSkuMemoria
@@ -2090,6 +2096,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
           tooltip: 'Descartar', icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFF94A3B8)),
           onPressed: () => _confirmarDescartar('el conteo por SKU', () {
             _estadoAuditoriaPorId.clear();
+            _motivoIncidenciaPorId.clear();
             _itemsAuditadosSkuMemoria.clear();
             _ubicacionesSkuDirigido.clear();
             _txtSkuCiclicoDirigido.clear();
@@ -2350,7 +2357,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     );
   }
   // ===================================================================
-  // MÓDULO: UBICACIONES VACÍAS (1 TOQUE = VERDE | DOBLE TOQUE = MENÚ OCUPADA CON DETALLE OPCIONAL)
+  // MÓDULO: UBICACIONES VACÍAS (1 TOQUE = VERDE | DOBLE TOQUE = OCUPADA CON MOTIVO OBLIGATORIO)
   // ===================================================================
   List _ubicacionesVacias = [];
   int _vaciasPickingSinStock = 0;   // ubicaciones de picking sin stock (dato, no se auditan)
@@ -2464,76 +2471,91 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     }
   }
 
-  Future _marcarHallazgoRojoSinDuplicar(String ubicacion) async {
-    final TextEditingController txtDetalleOpc = TextEditingController();
-
-    final confirmar = await showDialog(
+  /// Pide un motivo OBLIGATORIO (lista + detalle). "Otro" exige detalle. Con [pideCantidad] agrega
+  /// la cantidad contada. Devuelve "MOTIVO · detalle" o null si se canceló.
+  Future<String?> _pedirMotivoHallazgo({
+    required String titulo,
+    required String ayuda,
+    required List<String> motivos,
+    String etiquetaDetalle = 'Detalle (SKU, LPN, cantidad…)',
+    bool detalleObligatorio = false,
+    bool pideCantidad = false,
+    String textoBoton = 'GUARDAR',
+  }) async {
+    String? motivo;
+    final txtDetalle = TextEditingController();
+    final txtCantidad = TextEditingController();
+    final res = await showDialog<String>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            const Icon(Icons.warning_amber_rounded, color: Color(0xFFDC2626), size: 24),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Ubicación $ubicacion Ocupada',
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
-              ),
-            ),
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+        title: Text(titulo, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(ayuda, style: const TextStyle(fontSize: 12, color: Color(0xFF334155))),
+          const SizedBox(height: 10),
+          DropdownButtonFormField<String>(
+            value: motivo, isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Motivo *', border: OutlineInputBorder()),
+            items: motivos.map((m) => DropdownMenuItem(value: m, child: Text(m))).toList(),
+            onChanged: (v) => setD(() => motivo = v),
+          ),
+          if (pideCantidad) ...[
+            const SizedBox(height: 10),
+            TextField(controller: txtCantidad, keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Cantidad contada (UN)', border: OutlineInputBorder())),
           ],
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Esta posición se ocultará del listado de Vacías para que no vuelva a aparecer mientras ingresan el producto al inventario.',
-                style: TextStyle(fontSize: 12, color: Color(0xFF334155)),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: txtDetalleOpc,
-                autofocus: true,
-                textCapitalization: TextCapitalization.characters,
-                inputFormatters: [UpperCaseTextFormatter()],
-                decoration: const InputDecoration(
-                  labelText: 'Detalle opcional (SKU, producto o nota)',
-                  hintText: 'Ej: PALLET ARENA / SIN INGRESAR',
-                  prefixIcon: Icon(Icons.edit_note_rounded, color: Color(0xFFDC2626)),
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
+          const SizedBox(height: 10),
+          TextField(
+            controller: txtDetalle,
+            textCapitalization: TextCapitalization.characters,
+            inputFormatters: [UpperCaseTextFormatter()],
+            maxLines: 2,
+            decoration: InputDecoration(
+              labelText: (detalleObligatorio || motivo == 'Otro') ? '$etiquetaDetalle *' : etiquetaDetalle,
+              border: const OutlineInputBorder()),
           ),
-        ),
+        ])),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(null),
-            child: const Text('CANCELAR', style: TextStyle(color: Colors.grey)),
-          ),
-          ElevatedButton.icon(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFDC2626),
-              foregroundColor: Colors.white,
-            ),
-            icon: const Icon(Icons.visibility_off_rounded, size: 18),
-            label: const Text('GUARDAR Y OCULTAR DE VACÍAS'),
-            onPressed: () {
-              Navigator.of(ctx).pop(txtDetalleOpc.text.trim().toUpperCase());
+          TextButton(onPressed: () => Navigator.of(ctx).pop(null), child: const Text('CANCELAR', style: TextStyle(color: Colors.grey))),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white),
+            onPressed: motivo == null ? null : () {
+              final det = txtDetalle.text.trim().toUpperCase();
+              if ((detalleObligatorio || motivo == 'Otro') && det.length < 3) {
+                ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
+                    content: Text('Escriba el detalle de lo que encontró.'), backgroundColor: Colors.orange));
+                return;
+              }
+              final cant = txtCantidad.text.trim();
+              final partes = <String>[
+                motivo!.toUpperCase(),
+                if (cant.isNotEmpty) 'CONTADO $cant UN',
+                if (det.isNotEmpty) det,
+              ];
+              Navigator.of(ctx).pop(partes.join(' · '));
             },
+            child: Text(textoBoton),
           ),
         ],
-      ),
+      )),
+    );
+    return res;
+  }
+
+  Future _marcarHallazgoRojoSinDuplicar(String ubicacion) async {
+    final confirmar = await _pedirMotivoHallazgo(
+      titulo: 'Ubicación $ubicacion ocupada',
+      ayuda: 'Indique por qué está ocupada. La posición se oculta del listado de vacías hasta que se ingrese el producto al inventario.',
+      motivos: const ['Pallet sin registrar en el sistema', 'Producto suelto / cajas sin LPN', 'Pallet de otra ubicación',
+                      'Producto de picking sin registrar', 'Producto dañado o merma', 'Otro'],
+      etiquetaDetalle: 'Qué hay (SKU, LPN, cantidad)',
+      textoBoton: 'GUARDAR Y OCULTAR DE VACÍAS',
     );
 
     if (confirmar == null) return;
 
     final String detalleIngresado = confirmar.toString().trim();
-    final String notaFinal = detalleIngresado.isEmpty
-        ? 'OCUPADA PENDIENTE DE INVENTARIO'
-        : detalleIngresado;
+    final String notaFinal = detalleIngresado;   // "MOTIVO · detalle" (motivo obligatorio)
 
     setState(() {
       _vaciasVerificadas.remove(ubicacion);
@@ -2990,7 +3012,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
               const SizedBox(height: 4),
               const Text(
                 '• 1 TOQUE: Confirmar vacía (Queda en VERDE).\n'
-                '• DOBLE TOQUE: Si está ocupada físicamente, abre menú para ingresar detalle opcional y la oculta hasta que sea ingresada al inventario.',
+                '• DOBLE TOQUE: Si está ocupada físicamente, pide el MOTIVO (obligatorio) y lo que hay, y la oculta hasta que sea ingresada al inventario.',
                 style: TextStyle(fontSize: 11, color: Color(0xFF475569)),
               ),
               const SizedBox(height: 12),
@@ -3140,6 +3162,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   List<dynamic> _sugerenciasSkuDirigido = [];
   List<dynamic> _ubicacionesSkuDirigido = [];
   final Map<int, String> _estadoAuditoriaPorId = {};
+  final Map<int, String> _motivoIncidenciaPorId = {};   // motivo obligatorio de cada INCIDENCIA
   final Map<int, Map<String, dynamic>> _itemsAuditadosSkuMemoria = {}; // Persiste todo hasta cerrar con PDF
   bool _buscandoSkuDirigido = false;
   bool _enviandoCiclicoSku = false;
@@ -3297,7 +3320,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                 normalizarFechaSql(r['fecha_vencimiento_cl']?.toString()) ?? 'S/F',
                 r['cajas_sistema'].toString(),
                 r['unidades_sistema'].toString(),
-                r['estado_auditoria'].toString(),
+                r['motivo'] != null ? '${r['estado_auditoria']}: ${r['motivo']}' : r['estado_auditoria'].toString(),
               ]).toList(),
             ),
           ];
@@ -3340,6 +3363,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
         'cajas_sistema': (item['cajas'] as num?)?.toInt() ?? 0,
         'unidades_sistema': (item['cantidad_unidades'] as num?)?.toInt() ?? 0,
         'estado_auditoria': estado,
+        'motivo': estado == 'INCIDENCIA' ? _motivoIncidenciaPorId[idReg] : null,
         'auditor': auditorStr,
         'fecha': fechaIso,
       };
@@ -3354,6 +3378,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
           final m = Map<String, dynamic>.from(e);
           m.remove('origen');
           m.remove('referencia');
+          m.remove('motivo');
           return m;
         }).toList();
         try {
@@ -3422,7 +3447,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                   normalizarFechaSql(r['fecha_vencimiento_cl']?.toString()) ?? 'S/F',
                   r['cajas_sistema'].toString(),
                   r['unidades_sistema'].toString(),
-                  r['estado_auditoria'].toString(),
+                  r['motivo'] != null ? '${r['estado_auditoria']}: ${r['motivo']}' : r['estado_auditoria'].toString(),
                   auditorStr,
                   fechaReporte,
                 ]).toList(),
@@ -3430,6 +3455,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
               if (mounted) {
                 setState(() {
                   _estadoAuditoriaPorId.clear();
+                  _motivoIncidenciaPorId.clear();
                   _itemsAuditadosSkuMemoria.clear();
                   _ubicacionesSkuDirigido.clear();
                   _txtSkuCiclicoDirigido.clear();
@@ -3448,6 +3474,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
               if (mounted) {
                 setState(() {
                   _estadoAuditoriaPorId.clear();
+                  _motivoIncidenciaPorId.clear();
                   _itemsAuditadosSkuMemoria.clear();
                   _ubicacionesSkuDirigido.clear();
                   _txtSkuCiclicoDirigido.clear();
@@ -3645,13 +3672,25 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                           } else {
                             _estadoAuditoriaPorId[idReg] = 'CONFORME';
                           }
+                          _motivoIncidenciaPorId.remove(idReg);
                         });
                       },
-                      onDoubleTap: () {
+                      onDoubleTap: () async {
+                        final motivoInc = await _pedirMotivoHallazgo(
+                          titulo: 'Incidencia en ${item['codigo_ubicacion']}',
+                          ayuda: 'Sistema: ${item['cantidad_unidades'] ?? 0} UN · lote ${item['lote'] ?? 'S/L'}. Indique qué encontró.',
+                          motivos: const ['Falta producto', 'Sobra producto', 'Cantidad distinta', 'Lote o vencimiento distinto',
+                                          'Producto distinto en la ubicación', 'Ubicación vacía', 'Pallet en otra ubicación', 'Otro'],
+                          pideCantidad: true,
+                          textoBoton: 'MARCAR INCIDENCIA',
+                        );
+                        if (motivoInc == null || !mounted) return;
                         setState(() {
                           _estadoAuditoriaPorId[idReg] = 'INCIDENCIA';
+                          _motivoIncidenciaPorId[idReg] = motivoInc;
                         });
-                        _notificar('Ubicación ${item['codigo_ubicacion']} marcada con INCIDENCIA.', color: const Color(0xFFDC2626));
+                        _guardarBorradores();
+                        _notificar('Ubicación ${item['codigo_ubicacion']} con INCIDENCIA: $motivoInc', color: const Color(0xFFDC2626));
                       },
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 200),
@@ -9340,11 +9379,17 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
             items: tipos.map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
             onChanged: (v) => setD(() => tipo = v),
           ),
-          TextField(controller: txtDetalle, maxLines: 2, decoration: const InputDecoration(labelText: 'Detalle (opcional)')),
+          TextField(controller: txtDetalle, maxLines: 2, decoration: const InputDecoration(labelText: 'Detalle (obligatorio si elige "Otro")')),
         ])),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CERRAR')),
-          OutlinedButton(onPressed: tipo == null ? null : () => Navigator.pop(ctx, 'REPORTAR'), child: const Text('ENVIAR REPORTE')),
+          OutlinedButton(onPressed: tipo == null ? null : () {
+            if (tipo == 'Otro' && txtDetalle.text.trim().length < 4) {
+              ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Escriba el detalle.'), backgroundColor: Colors.orange));
+              return;
+            }
+            Navigator.pop(ctx, 'REPORTAR');
+          }, child: const Text('ENVIAR REPORTE')),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF047857), foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(ctx, 'MOVER'), child: const Text('CORREGIR UBICACIÓN')),
@@ -9466,13 +9511,19 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
           const SizedBox(height: 8),
           const Text('Se borra esta fila y se conserva la otra igual. Queda registrado en el kardex con su usuario.',
               style: TextStyle(fontSize: 12, color: Color(0xFF92400E))),
-          TextField(controller: txtMotivo, decoration: const InputDecoration(labelText: 'Motivo (opcional)')),
+          TextField(controller: txtMotivo, decoration: const InputDecoration(labelText: 'Motivo *')),
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCELAR')),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(ctx, true), child: const Text('ELIMINAR DUPLICADO')),
+            onPressed: () {
+              if (txtMotivo.text.trim().length < 4) {
+                ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Escriba el motivo.'), backgroundColor: Colors.orange));
+                return;
+              }
+              Navigator.pop(ctx, true);
+            }, child: const Text('ELIMINAR DUPLICADO')),
         ],
       ),
     );
