@@ -186,7 +186,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.04.1';
+const String kVersionApp = '2026.12.04.2';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -6606,9 +6606,34 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     }
     double progreso = totalSolicitado > 0 ? (totalPickeado / totalSolicitado) : 0.0;
 
+    // Picking OT por pasos (solo módulo OT): 1 OT → 2 pallet → 3 productos
+    final int pasoOt = moduloOt ? _pasoOt : 0;
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 86),
       children: [
+        if (moduloOt) _indicadorPasosOt(),
+        if (moduloOt && pasoOt >= 2)
+          _TarjetaMovil(
+            borderColor: colorBorde,
+            child: Row(children: [
+              Icon(Icons.local_shipping_outlined, color: colorTema),
+              const SizedBox(width: 8),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${_ovCabeceraActiva?['numero_ov'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                Text('${_ovCabeceraActiva?['cliente_nombre'] ?? ''}', style: const TextStyle(fontSize: 11, color: Color(0xFF475569))),
+              ])),
+              TextButton(
+                onPressed: () => setState(() { _otBuscarOtra = true; _txtBuscarOvPicking.clear(); }),
+                child: const Text('CAMBIAR OT', style: TextStyle(fontSize: 11)),
+              ),
+            ]),
+          ),
+        if (moduloOt && pasoOt == 2) ...[
+          const SizedBox(height: 10),
+          _pasoPalletOt(totalPickeado),
+        ],
+        if (!moduloOt || pasoOt == 1)
         _TarjetaMovil(
           borderColor: colorBorde,
           child: Column(
@@ -6674,14 +6699,15 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                   ),
                 ),
-                if (esModoFarmacia && _ovActivaEsOt && _otEstado != null) _tarjetaPalletOt(),
+                if (esModoFarmacia && _ovActivaEsOt && _otEstado != null && !moduloOt) _tarjetaPalletOt(),
               ],
             ],
           ),
         ),
         if (_cargandoOv)
           const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator())),
-        if (!_cargandoOv && _lineasOvFarmacia.isNotEmpty) ...[
+        if (!_cargandoOv && _lineasOvFarmacia.isNotEmpty && (!moduloOt || pasoOt == 3)) ...[
+          if (moduloOt) _tarjetaPalletOt(),
           const SizedBox(height: 10),
           _TarjetaMovil(
             borderColor: colorTema,
@@ -7088,6 +7114,9 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   // ---------------- OT A CONCEPCIÓN: PALLET LPN Y FOTO DE LA FECHA EN EL PICKING (script 38) ----------------
   Map<String, dynamic>? _otEstado;          // {lpn_abierto, pallets:[{lpn, estado, cajas, unidades, lineas}]}
   bool _otOcupado = false;
+  // Picking OT por pasos: 1 OT → 2 pallet (escanear LPN) → 3 productos
+  final TextEditingController _txtLpnOt = TextEditingController();
+  bool _otBuscarOtra = false;
 
   // Solo en el módulo Picking OT (índice 12)
   bool get _ovActivaEsOt =>
@@ -7105,7 +7134,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     if (id == null) return;
     try {
       final r = await supabase.rpc('wms_ot_estado', params: {'p_orden_id': id, 'p_usuario': _usuarioRf()});
-      if (mounted) setState(() => _otEstado = Map<String, dynamic>.from(r as Map));
+      if (mounted) setState(() { _otEstado = Map<String, dynamic>.from(r as Map); _otBuscarOtra = false; });
     } catch (e) {
       if (mounted) setState(() => _otEstado = null);
       final m = e.toString();
@@ -7295,6 +7324,110 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     }
     await _cargarEstadoOt();
     return registradas;
+  }
+
+  /// Paso actual del picking OT: 1 OT, 2 pallet, 3 productos.
+  int get _pasoOt {
+    if (!_ovActivaEsOt || _otEstado == null || _otBuscarOtra) return 1;
+    return (_otEstado?['lpn_abierto'] ?? '').toString().isEmpty ? 2 : 3;
+  }
+
+  Widget _indicadorPasosOt() {
+    final paso = _pasoOt;
+    Widget chip(int n, String txt) {
+      final hecho = n < paso, actual = n == paso;
+      final color = hecho ? const Color(0xFF047857) : (actual ? const Color(0xFF6D28D9) : const Color(0xFF94A3B8));
+      return Expanded(child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          color: actual ? const Color(0xFFF5F3FF) : (hecho ? const Color(0xFFECFDF5) : Colors.white),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color, width: actual ? 2 : 1),
+        ),
+        child: Column(children: [
+          Icon(hecho ? Icons.check_circle : Icons.radio_button_unchecked, size: 18, color: color),
+          Text('$n · $txt', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: color)),
+        ]),
+      ));
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(children: [chip(1, 'OT'), const SizedBox(width: 6), chip(2, 'PALLET'), const SizedBox(width: 6), chip(3, 'PRODUCTOS')]),
+    );
+  }
+
+  /// Paso 2: escanear la etiqueta LPN del pallet (campo propio, cámara o pistola).
+  Widget _pasoPalletOt(int totalPickeado) {
+    final cerrados = ((_otEstado?['pallets'] as List?) ?? const [])
+        .where((p) => (p as Map)['estado'] != 'ABIERTO').map((p) => p as Map).toList();
+    Future<void> abrir() async {
+      final cod = _txtLpnOt.text.trim().toUpperCase();
+      if (cod.isEmpty) return;
+      _txtLpnOt.clear();
+      await _abrirPalletOt(cod);
+    }
+    return _TarjetaMovil(
+      borderColor: const Color(0xFFEA580C),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('2. ESCANEE LA ETIQUETA LPN DEL PALLET',
+            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF9A3412))),
+        const SizedBox(height: 4),
+        Text(cerrados.isEmpty
+                ? 'Pegue una etiqueta LPN en el pallet vacío y escanéela para empezar.'
+                : 'Pallet anterior cerrado. Escanee la etiqueta LPN del próximo pallet.',
+            style: const TextStyle(fontSize: 11.5, color: Color(0xFF7C2D12))),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: TextField(
+            controller: _txtLpnOt,
+            autofocus: true,
+            textCapitalization: TextCapitalization.characters,
+            inputFormatters: [UpperCaseTextFormatter()],
+            onSubmitted: (_) => abrir(),
+            decoration: const InputDecoration(
+              labelText: 'Etiqueta LPN (ej: LPN-100805)',
+              prefixIcon: Icon(Icons.pallet, color: Color(0xFFEA580C)),
+              border: OutlineInputBorder(),
+            ),
+          )),
+          const SizedBox(width: 8),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEA580C), foregroundColor: Colors.white, minimumSize: const Size(0, 52)),
+            onPressed: _otOcupado ? null : () async {
+              await _escanearParaCampo(_txtLpnOt, 'Escanear etiqueta LPN');
+              await abrir();
+            },
+            child: const Icon(Icons.qr_code_scanner_rounded),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        SizedBox(width: double.infinity, height: 46, child: ElevatedButton.icon(
+          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEA580C), foregroundColor: Colors.white),
+          onPressed: _otOcupado ? null : abrir,
+          icon: const Icon(Icons.check),
+          label: Text(_otOcupado ? 'ABRIENDO...' : 'ABRIR PALLET', style: const TextStyle(fontWeight: FontWeight.bold)),
+        )),
+        if (cerrados.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text('${cerrados.length} pallet(s) cerrado(s) · toque uno para reimprimir su etiqueta:',
+              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 4),
+          Wrap(spacing: 6, runSpacing: 4, children: cerrados.map((p) => ActionChip(
+                avatar: const Icon(Icons.check_circle, size: 16, color: Color(0xFF047857)),
+                label: Text('${p['lpn']} · ${p['cajas']} cj', style: const TextStyle(fontSize: 11)),
+                onPressed: () => _imprimirPalletOt(p),
+              )).toList()),
+        ],
+        if (totalPickeado > 0) ...[
+          const SizedBox(height: 12),
+          SizedBox(width: double.infinity, height: 48, child: OutlinedButton.icon(
+            onPressed: _finalizandoPicking ? null : () => _finalizarPickingOv(esModoFarmacia: true),
+            icon: const Icon(Icons.check_circle_outline_rounded, color: Color(0xFF047857)),
+            label: const Text('TERMINÉ LA OT: FINALIZAR PICKING', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF047857))),
+          )),
+        ],
+      ]),
+    );
   }
 
   Widget _tarjetaPalletOt() {
