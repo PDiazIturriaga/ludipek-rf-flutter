@@ -209,7 +209,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.05.1';
+const String kVersionApp = '2026.12.05.2';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -698,6 +698,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   bool _peVerHechas = false;
   Map<String, dynamic>? _peTarea;
   bool _peUbicacionValidada = false;
+  bool? _peOcupada;                                 // conteo ciego: lo responde el contador (null = aún no)
   final Map<int, List<Map<String, dynamic>>> _peBorradores = {};
   final TextEditingController _txtPeUbic = TextEditingController();
   final TextEditingController _txtPeCodigo = TextEditingController();
