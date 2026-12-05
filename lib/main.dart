@@ -265,7 +265,7 @@ class UpperCaseTextFormatter extends TextInputFormatter {
 
 /// Ubicación de rack al digitar: pone solo los guiones ("A" → "A-", "A01" → "A-01-", "A0102" → "A-01-02").
 /// Otros códigos (ESTANTE-GIWI, ANDEN, MERMA…) quedan tal cual se escriben, en mayúsculas.
-class UbicacionInputFormatter extends TextInputFormatter {
+class UbicacionRackInputFormatter extends TextInputFormatter {
   @override
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
     String t = newValue.text.toUpperCase();
@@ -4583,7 +4583,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
               TextField(
                 controller: _txtInvgenUbic,
                 textCapitalization: TextCapitalization.characters,
-                inputFormatters: [UbicacionInputFormatter()],
+                inputFormatters: [UbicacionRackInputFormatter()],
                 decoration: InputDecoration(
                   labelText: 'Escanear ubicación para contarla',
                   prefixIcon: const Icon(Icons.qr_code_scanner_rounded),
@@ -4700,7 +4700,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                 controller: _txtInvgenUbic,
                 autofocus: true,
                 textCapitalization: TextCapitalization.characters,
-                inputFormatters: [UbicacionInputFormatter()],
+                inputFormatters: [UbicacionRackInputFormatter()],
                 decoration: InputDecoration(
                   labelText: 'Ubicación',
                   prefixIcon: const Icon(Icons.location_on_outlined),
