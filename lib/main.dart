@@ -209,7 +209,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.05.3';
+const String kVersionApp = '2026.12.05.4';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -1003,7 +1003,8 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
           ],
         ),
         body: _mostrarMenuCentral ? _construirMenuCentral() : _vistaPorIndice(_tabActual),
-        floatingActionButton: FloatingActionButton(
+        // En la revisión de un pallet de traslado la lupa tapaba el botón RECIBIR PALLET: ahí no se muestra.
+        floatingActionButton: (_tabActual == 10 && _pasoTraslado == 2 && !_mostrarMenuCentral) ? null : FloatingActionButton(
           onPressed: _abrirConsultaUniversal,
           backgroundColor: const Color(0xFF1D4ED8),
           foregroundColor: Colors.white,
