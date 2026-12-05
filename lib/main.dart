@@ -209,7 +209,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.05.2';
+const String kVersionApp = '2026.12.05.3';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -587,6 +587,17 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
 
   /// Un permiso por módulo de la app. Al crear un módulo nuevo: agregarlo aquí y en
   /// la tabla wms_modulos_app (script 31) para que aparezca en los permisos del PC.
+  /// Módulos que existen en Bodega Concepción (para TODOS los usuarios, incluido ADMIN).
+  /// Para habilitar uno nuevo en Concepción basta con agregar su número aquí
+  /// (ver la lista _permisoAppPorModulo de abajo) y marcarlo al usuario en el PC.
+  static const Set<int> _modulosConcepcion = {
+    10, // Recibir traslados de Santiago (APP_TRASLADOS)
+    11, // Consulta de stock (APP_CONSULTA_STOCK)
+    19, // Inventario Concepción (APP_INVENTARIO_CCP)
+    // 0, // Recepción en andén (APP_RECEPCION): quitar las // para habilitarla
+  };
+
+
   static const Map<int, String> _permisoAppPorModulo = {
     0: 'APP_RECEPCION',
     1: 'APP_ALMACENAMIENTO',
