@@ -396,6 +396,7 @@ extension _RfPicking on _TerminalRfScreenState {
           _lineasOvFarmacia = lineasCargadas;
         });
         await _cargarEstadoOt();
+        _restaurarAvanceOtDesdeCajas();
       }
     } catch (e) {
       _notificar('Error cargando detalle OV: ${_mensajeError(e)}', color: Colors.red);
@@ -953,6 +954,63 @@ extension _RfPicking on _TerminalRfScreenState {
       _notificar(m.contains('wms_ot_estado') && (m.contains('PGRST202') || m.contains('Could not find'))
           ? 'Falta ejecutar 38_ot_picking_pallets_fotos.sql en Supabase.'
           : 'No se pudo abrir el pallet de la OT: ${_mensajeError(e)}', color: Colors.red);
+    }
+  }
+
+  /// OT a Concepción: al abrir la OT (por ejemplo después de reiniciar la app) el avance de cada SKU se
+  /// reconstruye con las cajas ya registradas en los pallets. Antes el avance vivía solo en la memoria del
+  /// celular: al reiniciar los SKU volvían a 0 y, al cerrar, el servidor anulaba las cajas "sobrantes".
+  /// También se rearma lo pendiente de descontar del stock (se descuenta recién al FINALIZAR).
+  void _restaurarAvanceOtDesdeCajas() {
+    if (!_ovActivaEsOt || _otEstado == null) return;
+    final Map<String, Map<String, int>> porSku = {};
+    for (final p in ((_otEstado!['pallets'] as List?) ?? const [])) {
+      for (final rawL in (((p as Map)['lineas'] as List?) ?? const [])) {
+        final m = rawL as Map;
+        final sku = skuBase(m['sku']);
+        final lote = (m['lote'] ?? '').toString().trim().toUpperCase();
+        final venc = (m['fecha_vencimiento_cl'] ?? '').toString().trim();
+        final clave = venc.isEmpty ? (lote.isEmpty ? 'S/L' : lote) : '${lote.isEmpty ? 'S/L' : lote} / $venc';
+        final un = (m['unidades_totales'] as num?)?.toInt() ?? 0;
+        if (un <= 0) continue;
+        final lotes = porSku.putIfAbsent(sku, () => {});
+        lotes[clave] = (lotes[clave] ?? 0) + un;
+      }
+    }
+    if (porSku.isEmpty) return;
+    int restauradas = 0;
+    setState(() {
+      for (final rawL in _lineasOvFarmacia) {
+        final l = rawL as Map;
+        final lotes = porSku[skuBase(l['sku'])];
+        if (lotes == null || lotes.isEmpty) continue;
+        final int solicitado = (l['solicitado'] as num?)?.toInt() ?? 0;
+        final int previo = (l['pickeado'] as num?)?.toInt() ?? 0;
+        // Se toma de las cajas lo que corresponde a esta línea (si el SKU se repite en otra línea, sigue ahí)
+        final Map<String, int> tomado = {};
+        int total = 0;
+        for (final k in lotes.keys.toList()) {
+          if (total >= solicitado) break;
+          final t = (lotes[k]! < solicitado - total) ? lotes[k]! : solicitado - total;
+          if (t <= 0) continue;
+          tomado[k] = t;
+          total += t;
+          lotes[k] = lotes[k]! - t;
+          if (lotes[k] == 0) lotes.remove(k);
+        }
+        if (total <= previo) continue;   // lo guardado ya está al día
+        l['pickeado'] = total;
+        l['lotes_pickeados'] = Map<dynamic, dynamic>.from(tomado);
+        if (previo == 0) {
+          l['picks_nuevos'] = tomado.entries
+              .map((e) => {'lote_venc': e.key, 'cantidad': e.value, 'ubicacion': null})
+              .toList();
+        }
+        restauradas += total - previo;
+      }
+    });
+    if (restauradas > 0) {
+      _notificar('Avance recuperado de los pallets: $restauradas UN ya registradas.', color: const Color(0xFF047857));
     }
   }
 
@@ -1555,28 +1613,30 @@ extension _RfPicking on _TerminalRfScreenState {
       }
       final int multCaja = esOt ? _multCajaLinea(linea) : 1;
 
+      // Estado del diálogo FUERA del builder: al volver de la cámara el diálogo se reconstruye y, si estas
+      // variables vivieran dentro, la foto tomada y lo escrito se perdían (el botón no se actualizaba).
+      String loteSeleccionado = lotesDisponibles.isNotEmpty
+          ? (lotesDisponibles.first as Map)['lote_venc'].toString()
+          : 'NUEVO_MANUAL';
+      final txtLoteManual = TextEditingController(text: 'S/L');
+      final txtVencManual = TextEditingController();
+
+      int cantSugerida = multiplo;
+      int faltante = cantSolicitada - cantPickeada;
+      if (faltante < cantSugerida) cantSugerida = faltante;
+      final txtCant = TextEditingController(text: cantSugerida.toString());
+      // OT: se pickea en cajas (múltiplo de la caja) + unidades sueltas
+      final txtCajasOt = TextEditingController(text: (faltante >= multCaja ? 1 : 0).toString());
+      final txtSueltasOt = TextEditingController(text: (faltante >= multCaja ? 0 : faltante).toString());
+      int totalOt() => (int.tryParse(txtCajasOt.text.trim()) ?? 0) * multCaja + (int.tryParse(txtSueltasOt.text.trim()) ?? 0);
+      Map<String, String>? fotoOt;
+      String avisoOt = '';
+      Color colorAvisoOt = const Color(0xFF047857);
       if (!mounted) return;
       final resultado = await showDialog(
         context: context,
         barrierDismissible: false,
         builder: (ctx) {
-          String loteSeleccionado = lotesDisponibles.isNotEmpty
-              ? (lotesDisponibles.first as Map)['lote_venc'].toString()
-              : 'NUEVO_MANUAL';
-          final txtLoteManual = TextEditingController(text: 'S/L');
-          final txtVencManual = TextEditingController();
-
-          int cantSugerida = multiplo;
-          int faltante = cantSolicitada - cantPickeada;
-          if (faltante < cantSugerida) cantSugerida = faltante;
-          final txtCant = TextEditingController(text: cantSugerida.toString());
-          // OT: se pickea en cajas (múltiplo de la caja) + unidades sueltas
-          final txtCajasOt = TextEditingController(text: (faltante >= multCaja ? 1 : 0).toString());
-          final txtSueltasOt = TextEditingController(text: (faltante >= multCaja ? 0 : faltante).toString());
-          int totalOt() => (int.tryParse(txtCajasOt.text.trim()) ?? 0) * multCaja + (int.tryParse(txtSueltasOt.text.trim()) ?? 0);
-          Map<String, String>? fotoOt;
-          String avisoOt = '';
-          Color colorAvisoOt = const Color(0xFF047857);
 
           return StatefulBuilder(
             builder: (context, setStateSB) {
