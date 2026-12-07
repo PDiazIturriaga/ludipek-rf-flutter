@@ -841,6 +841,287 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
     await _buscarUbicacionesFefoPorSku(skuForzado: (fila['sku'] ?? '').toString());
   }
 
+  // ===================================================================
+  // DESCONSOLIDAR UN LPN MIXTO: CADA SKU A SU UBICACIÓN (script 42)
+  // Solo pallets en el andén. Por cada ubicación de destino el servidor crea un LPN hijo
+  // (<LPN>-1, <LPN>-2...) con su etiqueta; el stock guarda el LPN original como origen.
+  // ===================================================================
+  Future<void> _desconsolidarLpnAlmacenamiento(String lpn) async {
+    final lineas = _lineasLpnAlmacenamiento.where((l) => l['id'] != null).toList();
+    if (lineas.isEmpty) {
+      _notificar('El LPN $lpn no tiene líneas para repartir.', color: Colors.orange);
+      return;
+    }
+    int unid(Map l) => (l['unidades_totales'] as num?)?.toInt() ?? 0;
+    int porCaja(Map l) {
+      final cj = (l['cajas'] as num?)?.toInt() ?? 0;
+      return cj > 0 ? (unid(l) ~/ cj) : 0;
+    }
+
+    // Estado del diálogo fuera del builder: no se pierde al redibujar
+    final asig = <int, List<List<TextEditingController>>>{
+      for (var i = 0; i < lineas.length; i++)
+        i: [
+          [TextEditingController(), TextEditingController(text: '${unid(lineas[i])}')]
+        ],
+    };
+    String error = '';
+    bool enviando = false;
+    Map<String, dynamic>? resultado;
+
+    Future<void> escanear(TextEditingController ctrl, void Function(void Function()) setD) async {
+      final cod = await showDialog<String>(
+        context: context,
+        builder: (_) => const _DialogoEscanerVivo(titulo: 'Escanear ubicación destino'),
+      );
+      if (cod != null && cod.trim().isNotEmpty) setD(() => ctrl.text = _normalizarRackOCodigo(cod));
+    }
+
+    String? validar() {
+      for (var i = 0; i < lineas.length; i++) {
+        final l = lineas[i];
+        var suma = 0;
+        for (final a in asig[i]!) {
+          final ubi = _normalizarRackOCodigo(a[0].text);
+          if (ubi.isEmpty) return 'Falta la ubicación de ${l['sku']}.';
+          if (_maestraUbicaciones.isNotEmpty && !_maestraUbicaciones.contains(ubi)) {
+            return 'La ubicación $ubi no existe en $bodegaActiva.';
+          }
+          final u = int.tryParse(a[1].text.trim()) ?? 0;
+          if (u <= 0) return 'Indique las unidades de ${l['sku']} para $ubi.';
+          suma += u;
+        }
+        if (suma != unid(l)) return '${l['sku']}: tiene ${unid(l)} UN y repartió $suma UN.';
+      }
+      return null;
+    }
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
+        Future<void> confirmar() async {
+          final e = validar();
+          if (e != null) {
+            setD(() => error = e);
+            return;
+          }
+          final lista = <Map<String, dynamic>>[];
+          for (var i = 0; i < lineas.length; i++) {
+            for (final a in asig[i]!) {
+              lista.add({
+                'id': lineas[i]['id'],
+                'unidades': int.parse(a[1].text.trim()),
+                'destino': _normalizarRackOCodigo(a[0].text),
+              });
+            }
+          }
+          setD(() {
+            enviando = true;
+            error = '';
+          });
+          try {
+            final res = await supabase.rpc('wms_desconsolidar_lpn', params: {
+              'p_bodega': bodegaActiva,
+              'p_lpn': lpn,
+              'p_asignaciones': lista,
+              'p_usuario': _usuarioRf(),
+            });
+            resultado = Map<String, dynamic>.from(res as Map);
+            if (ctx.mounted) Navigator.pop(ctx);
+          } catch (ex) {
+            setD(() {
+              enviando = false;
+              error = _mensajeError(ex);
+            });
+          }
+        }
+
+        return Dialog(
+          insetPadding: const EdgeInsets.all(10),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Desconsolidar $lpn',
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+                const SizedBox(height: 4),
+                const Text(
+                  'Escanee dónde deja cada producto. Lo que vaya a la misma ubicación queda junto en un LPN nuevo con su etiqueta.',
+                  style: TextStyle(fontSize: 11.5, color: Color(0xFF475569)),
+                ),
+                const SizedBox(height: 10),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (var i = 0; i < lineas.length; i++)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFCBD5E1)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('${lineas[i]['sku']}  ·  ${unid(lineas[i])} UN (${lineas[i]['cajas'] ?? 0} cj)',
+                                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                              Text(
+                                'Lote ${lineas[i]['lote'] ?? 'S/L'} · Venc. ${normalizarFechaSql(lineas[i]['fecha_vencimiento_cl']?.toString()) ?? 'S/F'}'
+                                '${porCaja(lineas[i]) > 0 ? ' · caja de ${porCaja(lineas[i])}' : ''}',
+                                style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569)),
+                              ),
+                              const SizedBox(height: 8),
+                              for (var j = 0; j < asig[i]!.length; j++)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 6),
+                                  child: Row(children: [
+                                    Expanded(
+                                      flex: 3,
+                                      child: TextField(
+                                        controller: asig[i]![j][0],
+                                        textCapitalization: TextCapitalization.characters,
+                                        inputFormatters: [
+                                          TextInputFormatter.withFunction((o, n) => n.copyWith(text: n.text.toUpperCase())),
+                                        ],
+                                        decoration: InputDecoration(
+                                          isDense: true,
+                                          labelText: 'Ubicación',
+                                          border: const OutlineInputBorder(),
+                                          suffixIcon: IconButton(
+                                            tooltip: 'Escanear ubicación',
+                                            icon: const Icon(Icons.qr_code_scanner, color: Color(0xFF047857)),
+                                            onPressed: () => escanear(asig[i]![j][0], setD),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    if (asig[i]!.length > 1) ...[
+                                      const SizedBox(width: 6),
+                                      SizedBox(
+                                        width: 82,
+                                        child: TextField(
+                                          controller: asig[i]![j][1],
+                                          keyboardType: TextInputType.number,
+                                          decoration: const InputDecoration(
+                                              isDense: true, labelText: 'UN', border: OutlineInputBorder()),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Quitar',
+                                        icon: const Icon(Icons.close_rounded, color: Color(0xFFDC2626)),
+                                        onPressed: () => setD(() {
+                                          asig[i]!.removeAt(j);
+                                          if (asig[i]!.length == 1) asig[i]![0][1].text = '${unid(lineas[i])}';
+                                        }),
+                                      ),
+                                    ],
+                                  ]),
+                                ),
+                              TextButton.icon(
+                                onPressed: () => setD(() {
+                                  if (asig[i]!.length == 1) asig[i]![0][1].text = '';
+                                  asig[i]!.add([TextEditingController(), TextEditingController()]);
+                                }),
+                                icon: const Icon(Icons.call_split_rounded, size: 18),
+                                label: const Text('DIVIDIR EN OTRA UBICACIÓN', style: TextStyle(fontSize: 11.5)),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (error.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, bottom: 4),
+                    child: Text(error,
+                        style: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.bold, fontSize: 12.5)),
+                  ),
+                Row(children: [
+                  TextButton(
+                    onPressed: enviando ? null : () => Navigator.pop(ctx),
+                    child: const Text('CANCELAR'),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF047857), foregroundColor: Colors.white,
+                          minimumSize: const Size.fromHeight(46)),
+                      onPressed: enviando ? null : confirmar,
+                      icon: enviando
+                          ? const SizedBox(
+                              width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                          : const Icon(Icons.call_split_rounded),
+                      label: Text(enviando ? 'GUARDANDO...' : 'CONFIRMAR UBICACIONES',
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ),
+                ]),
+              ],
+            ),
+          ),
+        );
+      }),
+    );
+
+    final r = resultado;
+    if (r == null || !mounted) return;
+    final hijos = ((r['hijos'] as List?) ?? const []).map((h) => Map<String, dynamic>.from(h as Map)).toList();
+    _reiniciarPasoAlmacenamiento(mantenerUbicacion: false);
+    _cargarMisAlmacenamientos();
+    _notificar('LPN $lpn repartido en ${hijos.length} LPN nuevos.', color: const Color(0xFF047857));
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Etiquete cada parte', style: TextStyle(fontWeight: FontWeight.bold)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Pegue la etiqueta nueva en cada parte antes de dejarla en su ubicación.',
+                  style: TextStyle(fontSize: 12.5, color: Color(0xFF475569))),
+              const SizedBox(height: 10),
+              for (final h in hijos)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    '${h['lpn']} → ${h['destino']}\n'
+                    '${((h['lineas'] as List?) ?? const []).map((l) => '   • ${(l as Map)['sku']} ${l['unidades_totales']} UN').join('\n')}',
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('LISTO')),
+          ElevatedButton.icon(
+            onPressed: () async {
+              for (final h in hijos) {
+                try {
+                  await generarPdfRecepcion15x10(h['lpn'].toString(), (h['lineas'] as List?) ?? const []);
+                } catch (e) {
+                  _notificar('No se pudo imprimir ${h['lpn']}: ${_mensajeError(e)}', color: Colors.orange);
+                }
+              }
+            },
+            icon: const Icon(Icons.print_rounded),
+            label: const Text('IMPRIMIR ETIQUETAS'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _reiniciarPasoAlmacenamiento({bool mantenerUbicacion = false}) {
     setState(() {
       _pasoAlmacenamiento = 1;

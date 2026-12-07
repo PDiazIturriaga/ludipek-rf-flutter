@@ -626,6 +626,24 @@ extension _RfVistas on _TerminalRfScreenState {
                     ],
                   ),
                 ),
+                if (_origenLpnAlmacenamiento == 'ANDEN_TRANSITO' &&
+                    _lineasLpnAlmacenamiento.map((l) => l['sku']).toSet().length > 1) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF7C3AED),
+                        side: const BorderSide(color: Color(0xFF7C3AED), width: 1.5),
+                      ),
+                      onPressed: () => _desconsolidarLpnAlmacenamiento(lpnActual),
+                      icon: const Icon(Icons.call_split_rounded),
+                      label: const Text('PALLET MIXTO: CADA SKU A SU UBICACIÓN',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 if (_sugerenciasPutaway.isNotEmpty) ...[
                   const Text('UBICACIÓN SUGERIDA', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12, color: Color(0xFF065F46))),
                   const SizedBox(height: 4),
@@ -655,7 +673,8 @@ extension _RfVistas on _TerminalRfScreenState {
                   controller: _txtPutUbi,
                   autofocus: true,
                   textCapitalization: TextCapitalization.characters,
-                  inputFormatters: [UbicacionInputFormatter()],
+                  // En Concepción las ubicaciones son "A-01", "05" o "ZONA-PICKING": sin guiones automáticos
+                  inputFormatters: _esBodegaConcepcion ? const [] : [UbicacionInputFormatter()],
                   onChanged: _validarUbicacionPutaway,
                   decoration: InputDecoration(
                     labelText: 'Escanear o Digitar Ubicación Destino (Ej: C-01-01)',

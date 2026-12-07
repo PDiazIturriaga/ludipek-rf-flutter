@@ -209,7 +209,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.07.1';
+const String kVersionApp = '2026.12.07.2';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -594,6 +594,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     10, // Recibir traslados de Santiago (APP_TRASLADOS)
     11, // Consulta de stock (APP_CONSULTA_STOCK)
     19, // Inventario Concepción (APP_INVENTARIO_CCP)
+    1,  // Almacenamiento: ubicar pallets recibidos y desconsolidar pallets mixtos (APP_ALMACENAMIENTO)
     // 0, // Recepción en andén (APP_RECEPCION): quitar las // para habilitarla
   };
 
@@ -1020,4 +1021,3 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     );
   }
 }
-
