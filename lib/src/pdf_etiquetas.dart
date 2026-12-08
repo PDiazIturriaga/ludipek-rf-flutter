@@ -757,3 +757,198 @@ Future<void> generarPdfContenidoPalletLpn({
     name: 'Contenido_${lpn.replaceAll(' ', '_')}.pdf',
   );
 }
+
+// =====================================================================
+// CONTENIDO DE PALLET DE UNA OT (mismo diseño que el PDF del PC, servicios/ot_documentos.py)
+// QR del LPN, OT, origen → destino, estado, totales y detalle por SKU / lote / vencimiento.
+// Cada línea: sku, descripcion, lote, fecha_vencimiento_cl, unidades_totales y mult (unidades por caja).
+// =====================================================================
+String _milesPdf(int n) => NumberFormat('#,##0', 'en_US').format(n).replaceAll(',', '.');
+
+Future<void> generarPdfContenidoPalletOt({
+  required String lpn,
+  required String numeroOt,
+  required String destino,
+  required List<Map<String, dynamic>> lineas,
+  String origen = 'Bodega Santiago',
+  String estado = '',
+  DateTime? cerradoEn,
+  int? numero,
+  int? totalPallets,
+  String armadoPor = '',
+}) async {
+  final bytes = await construirPdfContenidoPalletOt(
+      lpn: lpn, numeroOt: numeroOt, destino: destino, lineas: lineas, origen: origen, estado: estado,
+      cerradoEn: cerradoEn, numero: numero, totalPallets: totalPallets, armadoPor: armadoPor);
+  await Printing.layoutPdf(onLayout: (_) async => bytes, name: 'Contenido_${lpn.replaceAll(' ', '_')}.pdf');
+}
+
+Future<Uint8List> construirPdfContenidoPalletOt({
+  required String lpn,
+  required String numeroOt,
+  required String destino,
+  required List<Map<String, dynamic>> lineas,
+  String origen = 'Bodega Santiago',
+  String estado = '',
+  DateTime? cerradoEn,
+  int? numero,
+  int? totalPallets,
+  String armadoPor = '',
+}) async {
+  final verde = PdfColor.fromHex('#0F766E');
+  final gris = PdfColor.fromHex('#F1F5F9');
+  final borde = PdfColor.fromHex('#CBD5E1');
+  final tinta = PdfColor.fromHex('#0F172A');
+  final tinta2 = PdfColor.fromHex('#475569');
+  final ahora = DateFormat('dd-MM-yyyy HH:mm').format(DateTime.now());
+
+  int n(dynamic v) => (v is num) ? v.toInt() : (int.tryParse('${v ?? ''}') ?? 0);
+  final filas = lineas.map((l) {
+    final un = n(l['unidades_totales']);
+    final mult = n(l['mult']) > 1 ? n(l['mult']) : 1;
+    final cj = mult > 1 ? un ~/ mult : 0;
+    final su = mult > 1 ? un % mult : un;
+    return {
+      'sku': (l['sku'] ?? '').toString(),
+      'desc': (l['descripcion'] ?? '').toString(),
+      'lote': ((l['lote'] ?? '').toString().trim().isEmpty ? 'S/L' : l['lote']).toString(),
+      'venc': ((l['fecha_vencimiento_cl'] ?? '').toString().trim().isEmpty ? 'S/F' : l['fecha_vencimiento_cl']).toString(),
+      'cj': cj, 'mult': mult, 'su': su, 'un': un,
+    };
+  }).toList()
+    ..sort((a, b) => '${a['sku']}${a['venc']}${a['lote']}'.compareTo('${b['sku']}${b['venc']}${b['lote']}'));
+  final totSku = filas.map((f) => f['sku']).toSet().length;
+  final totCj = filas.fold<int>(0, (s, f) => s + (f['cj'] as int));
+  final totSu = filas.fold<int>(0, (s, f) => s + (f['su'] as int));
+  final totUn = filas.fold<int>(0, (s, f) => s + (f['un'] as int));
+  final estadoTxt = estado.toUpperCase() == 'ABIERTO' || estado.toUpperCase() == 'ARMANDO' ? 'EN ARMADO (aún abierto)' : estado.toUpperCase();
+  final palletTxt = numero == null ? '' : (totalPallets != null && totalPallets > 0 ? 'Pallet $numero de $totalPallets' : 'Pallet $numero');
+
+  pw.Widget kpi(String t, String v) => pw.Expanded(
+        child: pw.Container(
+          margin: const pw.EdgeInsets.symmetric(horizontal: 3),
+          padding: const pw.EdgeInsets.symmetric(vertical: 7),
+          decoration: pw.BoxDecoration(color: gris, borderRadius: const pw.BorderRadius.all(pw.Radius.circular(5))),
+          child: pw.Column(children: [
+            pw.Text(t, style: pw.TextStyle(fontSize: 8, color: tinta2)),
+            pw.SizedBox(height: 2),
+            pw.Text(v, style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold, color: verde)),
+          ]),
+        ),
+      );
+
+  final pdf = pw.Document();
+  pdf.addPage(
+    pw.MultiPage(
+      pageFormat: PdfPageFormat.letter,
+      margin: const pw.EdgeInsets.all(28),
+      header: (_) => pw.Container(
+        padding: const pw.EdgeInsets.only(bottom: 8),
+        margin: const pw.EdgeInsets.only(bottom: 10),
+        decoration: const pw.BoxDecoration(border: pw.Border(bottom: pw.BorderSide(width: 1))),
+        child: pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+          pw.Text('LUDIPEK WMS - CONTENIDO DE PALLET', style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+          pw.Text([if (palletTxt.isNotEmpty) palletTxt, ahora].join('  ·  '),
+              style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
+        ]),
+      ),
+      build: (_) => [
+        pw.Container(
+          padding: const pw.EdgeInsets.all(12),
+          decoration: pw.BoxDecoration(
+            color: gris,
+            border: pw.Border.all(color: borde),
+            borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
+          ),
+          child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.center, children: [
+            pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), data: lpn, width: 84, height: 84),
+            pw.SizedBox(width: 16),
+            pw.Expanded(
+              child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+                pw.Text(lpn, style: pw.TextStyle(fontSize: 26, fontWeight: pw.FontWeight.bold, color: tinta)),
+                pw.SizedBox(height: 2),
+                pw.Text('OV / OT: $numeroOt', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+                pw.Text('Origen: $origen  ·  Destino: ${destino.toUpperCase()}', style: pw.TextStyle(fontSize: 10.5, color: tinta2)),
+                if (estadoTxt.isNotEmpty || cerradoEn != null)
+                  pw.Text(
+                      [
+                        if (estadoTxt.isNotEmpty) 'Estado: $estadoTxt',
+                        if (cerradoEn != null) 'cerrado ${DateFormat('dd-MM-yyyy HH:mm').format(cerradoEn)}',
+                      ].join(' · '),
+                      style: pw.TextStyle(fontSize: 10.5, color: tinta2)),
+              ]),
+            ),
+          ]),
+        ),
+        pw.SizedBox(height: 10),
+        pw.Row(children: [
+          kpi('SKU', '$totSku'),
+          kpi('Cajas', _milesPdf(totCj)),
+          kpi('Unid. sueltas', _milesPdf(totSu)),
+          kpi('Unidades', _milesPdf(totUn)),
+        ]),
+        pw.SizedBox(height: 12),
+        pw.Table(
+          border: pw.TableBorder.all(color: borde, width: 0.4),
+          columnWidths: {
+            0: const pw.FlexColumnWidth(1.3),
+            1: const pw.FlexColumnWidth(3.6),
+            2: const pw.FlexColumnWidth(1.2),
+            3: const pw.FlexColumnWidth(1.4),
+            4: const pw.FlexColumnWidth(1.2),
+            5: const pw.FlexColumnWidth(0.9),
+            6: const pw.FlexColumnWidth(1.1),
+          },
+          children: [
+            for (var r = 0; r < filas.length + 2; r++)
+              () {
+                final cab = r == 0, tot = r == filas.length + 1;
+                final List<String> v = cab
+                    ? ['SKU', 'Descripción', 'Lote', 'Vencimiento', 'Cajas', 'Sueltas', 'Unidades']
+                    : tot
+                        ? ['TOTAL', '', '', '', _milesPdf(totCj), _milesPdf(totSu), _milesPdf(totUn)]
+                        : () {
+                            final f = filas[r - 1];
+                            return <String>[
+                              '${f['sku']}', '${f['desc']}', '${f['lote']}', '${f['venc']}',
+                              (f['cj'] as int) > 0 ? '${_milesPdf(f['cj'] as int)} × ${f['mult']}' : '-',
+                              (f['su'] as int) > 0 ? _milesPdf(f['su'] as int) : '-',
+                              _milesPdf(f['un'] as int),
+                            ];
+                          }();
+                return pw.TableRow(
+                  decoration: pw.BoxDecoration(color: cab ? verde : (tot ? gris : null)),
+                  verticalAlignment: pw.TableCellVerticalAlignment.middle,
+                  children: [
+                    for (var c = 0; c < 7; c++)
+                      pw.Padding(
+                        padding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+                        child: pw.Text(v[c],
+                            textAlign: c >= 4 ? pw.TextAlign.right : pw.TextAlign.left,
+                            style: pw.TextStyle(
+                                fontSize: 9,
+                                color: cab ? PdfColors.white : tinta,
+                                fontWeight: (cab || tot) ? pw.FontWeight.bold : pw.FontWeight.normal)),
+                      ),
+                  ],
+                );
+              }(),
+          ],
+        ),
+      ],
+      footer: (context) => pw.Container(
+        padding: const pw.EdgeInsets.only(top: 6),
+        decoration: pw.BoxDecoration(border: pw.Border(top: pw.BorderSide(color: borde, width: 0.6))),
+        child: pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+          pw.Text(
+              '${armadoPor.trim().isEmpty ? '' : 'Armado por: ${armadoPor.trim()} · '}Emitido $ahora · Escanee el QR del LPN al recibir en Concepción.',
+              style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700)),
+          pw.Text('Página ${context.pageNumber} de ${context.pagesCount} | $lpn',
+              style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700)),
+        ]),
+      ),
+    ),
+  );
+
+  return pdf.save();
+}

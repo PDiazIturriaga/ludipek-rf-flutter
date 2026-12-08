@@ -1068,13 +1068,25 @@ extension _RfPicking on _TerminalRfScreenState {
       _notificar('Etiqueta del pallet $lpn enviada a la Zebra $estacion.', color: const Color(0xFF047857));
       return;
     }
+    // Mismo diseño que el PDF de pallets del PC (QR, OT, origen → destino, totales; sin firmas)
+    final multPorSku = <String, int>{
+      for (final l in _lineasOvFarmacia)
+        if (l is Map) skuBase(l['sku']): _multCajaLinea(l),
+    };
+    for (final l in lineas) {
+      l['mult'] = multPorSku[skuBase(l['sku'])] ?? 1;
+    }
+    final estadoPallet = (pallet['estado'] ?? '').toString();
     try {
-      await generarPdfContenidoPalletLpn(
+      await generarPdfContenidoPalletOt(
         lpn: lpn,
-        numeroOv: numeroOv,
-        cliente: destino,
-        comuna: 'CONCEPCIÓN',
+        numeroOt: numeroOv,
+        destino: destino,
         lineas: lineas,
+        estado: estadoPallet,
+        cerradoEn: estadoPallet.toUpperCase() == 'CERRADO' ? DateTime.tryParse('${pallet['cerrado_en'] ?? ''}')?.toLocal() : null,
+        numero: idx >= 0 ? idx + 1 : null,
+        armadoPor: _usuarioRf(),
       );
     } catch (e) {
       _notificar('No se pudo imprimir la etiqueta del pallet: ${_mensajeError(e)}', color: Colors.orange);
