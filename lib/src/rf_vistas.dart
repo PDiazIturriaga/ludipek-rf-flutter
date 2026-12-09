@@ -27,6 +27,8 @@ extension _RfVistas on _TerminalRfScreenState {
       {'indice': 5, 'titulo': 'PICKING FARMACIA (FA)', 'subtitulo': 'Preparación de pedidos -FA (escaneo y lote)', 'icono': Icons.medical_services_rounded, 'color': const Color(0xFFE11D48), 'fondo': const Color(0xFFFFE4E6)},
       if (!_esBodegaConcepcion)
         {'indice': 12, 'titulo': 'PICKING OT (TRASLADOS)', 'subtitulo': 'OT a Concepción: foto de la fecha y pallets LPN', 'icono': Icons.move_up_rounded, 'color': const Color(0xFF6D28D9), 'fondo': const Color(0xFFF5F3FF)},
+      if (!_esBodegaConcepcion)
+        {'indice': 20, 'titulo': 'REVISIÓN DE PALLETS OT', 'subtitulo': 'Antes de enviar: contar un pallet a ciegas y comparar lote y fecha', 'icono': Icons.playlist_add_check_rounded, 'color': const Color(0xFF0F766E), 'fondo': const Color(0xFFF0FDFA)},
       {'indice': 13, 'titulo': 'CARGA DE CAMIÓN', 'subtitulo': 'Patente, OT/OV y pallets o bultos 1/10, 2/10...', 'icono': Icons.local_shipping_outlined, 'color': const Color(0xFF0E7490), 'fondo': const Color(0xFFECFEFF)},
       {'indice': 14, 'titulo': 'DESPACHO EXPORTACIÓN', 'subtitulo': 'Escanear LPN (ej. Perú): cajas, displays, lote y fecha', 'icono': Icons.flight_takeoff_rounded, 'color': const Color(0xFFBE185D), 'fondo': const Color(0xFFFDF2F8)},
       {'indice': 8, 'titulo': 'AUDITORÍA PACKING Y LPN', 'subtitulo': 'Revisar Unidades/Lote/Venc y consolidar dentro de un LPN', 'icono': Icons.inventory_rounded, 'color': const Color(0xFF0F766E), 'fondo': const Color(0xFFF0FDFA)},

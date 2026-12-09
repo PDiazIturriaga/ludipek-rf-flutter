@@ -25,6 +25,7 @@ part 'src/rf_ocupacion.dart';
 part 'src/rf_inventario_general.dart';
 part 'src/rf_inventario_sede.dart';
 part 'src/rf_calidad_aql.dart';
+part 'src/rf_revision_ot.dart';
 part 'src/rf_conteo_ciclico.dart';
 part 'src/rf_picking.dart';
 part 'src/rf_packing.dart';
@@ -209,7 +210,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.08.1';
+const String kVersionApp = '2026.12.09.1';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -582,6 +583,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     17: ['RF_INVENTARIO'],
     18: ['RF_INVENTARIO'],
     19: ['RF_INVENTARIO'],
+    20: ['RF_PICKING'],
   };
 
 
@@ -620,6 +622,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     17: 'APP_CALIDAD_AQL',
     18: 'APP_INVENTARIO_PERU',
     19: 'APP_INVENTARIO_CCP',
+    20: 'APP_REVISION_OT',
   };
 
 
@@ -735,6 +738,23 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   final TextEditingController _txtAqlCodigo = TextEditingController();
   final TextEditingController _txtAqlObs = TextEditingController();
   final TextEditingController _txtAqlMuestra = TextEditingController();
+
+  // ===================================================================
+  // MÓDULO 20: REVISIÓN DE PALLETS DE LA OT (packing, revisión ciega antes de enviar a Concepción)
+  // ===================================================================
+  List<Map<String, dynamic>> _revOts = [];
+  Map<String, dynamic>? _revOt;
+  List<Map<String, dynamic>> _revPallets = [];
+  String? _revLpn;
+  int? _revNumero;
+  bool _revSorteado = false;
+  final List<Map<String, dynamic>> _revConteo = [];
+  Map<String, dynamic>? _revResultado;
+  bool _revCargando = false;
+  bool _revGuardando = false;
+  final TextEditingController _txtRevLpn = TextEditingController();
+  final TextEditingController _txtRevCodigo = TextEditingController();
+  final TextEditingController _txtRevObs = TextEditingController();
 
   static const List<String> _aqlNiveles = ['S-1', 'S-2', 'S-3', 'S-4', 'I', 'II', 'III', 'PERSONALIZADO'];
   static const Map<String, List<String>> _aqlTiposDefecto = {
@@ -922,6 +942,10 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
           _volverListaDespachos();
           return false;
         }
+        // Revisión de pallets OT: resultado/conteo → pallets de la OT → lista de OT
+        if (!_mostrarMenuCentral && _tabActual == 20 && _revVolver()) {
+          return false;
+        }
         // Auditoría AQL: de la auditoría abierta vuelve a la lista (sigue EN CURSO)
         if (!_mostrarMenuCentral && _tabActual == 17 && _aqlActiva != null) {
           setState(() => _aqlActiva = null);
@@ -1009,7 +1033,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
         ),
         body: _mostrarMenuCentral ? _construirMenuCentral() : _vistaPorIndice(_tabActual),
         // En la revisión de un pallet de traslado la lupa tapaba el botón RECIBIR PALLET: ahí no se muestra.
-        floatingActionButton: (_tabActual == 10 && _pasoTraslado == 2 && !_mostrarMenuCentral) ? null : FloatingActionButton(
+        floatingActionButton: (!_mostrarMenuCentral && ((_tabActual == 10 && _pasoTraslado == 2) || (_tabActual == 20 && _revLpn != null && _revResultado == null))) ? null : FloatingActionButton(
           onPressed: _abrirConsultaUniversal,
           backgroundColor: const Color(0xFF1D4ED8),
           foregroundColor: Colors.white,

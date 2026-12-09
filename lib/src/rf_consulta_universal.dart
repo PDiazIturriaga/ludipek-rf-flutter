@@ -309,6 +309,13 @@ extension _RfConsultaUniversal on _TerminalRfScreenState {
             selected: _tabActual == 17,
             onTap: () => _abrirModulo(17, desdeDrawer: true),
           ),
+          if (_tienePermisoModulo(20))
+          ListTile(
+            leading: const Icon(Icons.playlist_add_check_rounded, color: Color(0xFF0F766E)),
+            title: const Text('Revisión de pallets OT', style: TextStyle(fontWeight: FontWeight.bold)),
+            selected: _tabActual == 20,
+            onTap: () => _abrirModulo(20, desdeDrawer: true),
+          ),
           if (_tienePermisoModulo(15))
           ListTile(
             leading: const Icon(Icons.stacked_bar_chart_rounded, color: Color(0xFF1E40AF)),
@@ -403,6 +410,7 @@ extension _RfConsultaUniversal on _TerminalRfScreenState {
       case 15: return _construirVistaOcupacion();
       case 16: return _construirVistaInventarioGeneral();
       case 17: return _construirVistaAql();
+      case 20: return _construirVistaRevisionOt();
       case 18: return _construirVistaPeru();
       case 19: return _construirVistaPeru();
       default: return _construirMenuCentral();

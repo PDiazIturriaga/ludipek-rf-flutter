@@ -409,6 +409,14 @@ extension _RfBase on _TerminalRfScreenState {
       _cargarInvgen();
     } else if (idx == 17) {
       _cargarAql();
+    } else if (idx == 20) {
+      setState(() {
+        _revOt = null;
+        _revLpn = null;
+        _revResultado = null;
+        _revConteo.clear();
+      });
+      _revCargarOts();
     } else if (idx == 18 || idx == 19) {
       final pre = idx == 18 ? 'pe' : 'cc';
       if (pre != _invPre) {
@@ -493,7 +501,7 @@ extension _RfBase on _TerminalRfScreenState {
   String _nombreModuloActual() {
     const nombres = {0: 'RECEPCION', 1: 'ALMACENAMIENTO', 2: 'REABASTECIMIENTO', 3: 'STOCK_CONTEO', 4: 'MAESTRA',
                      5: 'PICKING_FARMACIA', 6: 'VACIAS', 7: 'CICLICO_SKU', 8: 'PACKING', 9: 'PICKING', 10: 'TRASLADOS_CCP',
-                     11: 'CONSULTA_STOCK', 12: 'PICKING_OT', 13: 'CARGA_CAMION', 14: 'DESPACHO_EXPORT', 15: 'OCUPACION', 16: 'INVENTARIO_GENERAL', 17: 'CALIDAD_AQL', 18: 'INVENTARIO_PERU', 19: 'INVENTARIO_CCP'};
+                     11: 'CONSULTA_STOCK', 12: 'PICKING_OT', 13: 'CARGA_CAMION', 14: 'DESPACHO_EXPORT', 15: 'OCUPACION', 16: 'INVENTARIO_GENERAL', 17: 'CALIDAD_AQL', 18: 'INVENTARIO_PERU', 19: 'INVENTARIO_CCP', 20: 'REVISION_OT'};
     return _mostrarMenuCentral ? 'MENU' : (nombres[_tabActual] ?? 'MODULO_$_tabActual');
   }
 
