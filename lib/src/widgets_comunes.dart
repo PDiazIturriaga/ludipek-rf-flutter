@@ -261,7 +261,16 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
   void _alCambiarCamara() {
     if (_zoomInicialAplicado || !_controller.value.isRunning) return;
     _zoomInicialAplicado = true;
-    if (_zoomInicial > 0) _ponerZoom(_zoomInicial, guardar: false);
+    Future(() async {
+      // En el navegador: enfoque continuo y más resolución (si el teléfono lo permite)
+      if (camara.esNavegador) {
+        await Future.delayed(const Duration(milliseconds: 300));
+        try {
+          await camara.mejorarCamara();
+        } catch (_) {}
+      }
+      if (_zoomInicial > 0 && mounted) await _ponerZoom(_zoomInicial, guardar: false);
+    });
   }
 
   // Zoom y linterna van directo a la cámara (sin pasar por los chequeos del controlador, que en algunos
@@ -270,7 +279,11 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
     final v = z.clamp(0.0, 1.0).toDouble();
     if (mounted) setState(() => _zoom = v);
     try {
-      await MobileScannerPlatform.instance.setZoomScale(v);
+      if (camara.esNavegador) {
+        await camara.zoomCamara(v);
+      } else {
+        await MobileScannerPlatform.instance.setZoomScale(v);
+      }
       if (mounted && _aviso != null) setState(() => _aviso = null);
     } catch (e) {
       if (mounted) setState(() => _aviso = 'Zoom no disponible: ${_textoError(e)}');
@@ -298,9 +311,16 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
     }
   }
 
+  bool _linternaWeb = false;
+
   Future<void> _alternarLinterna() async {
     try {
-      await MobileScannerPlatform.instance.toggleTorch();
+      if (camara.esNavegador) {
+        await camara.linternaCamara(!_linternaWeb);
+        if (mounted) setState(() => _linternaWeb = !_linternaWeb);
+      } else {
+        await MobileScannerPlatform.instance.toggleTorch();
+      }
       if (mounted && _aviso != null) setState(() => _aviso = null);
     } catch (e) {
       if (mounted) setState(() => _aviso = 'Linterna no disponible: ${_textoError(e)}');
@@ -310,7 +330,7 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
   String _textoError(Object e) {
     if (e is MobileScannerException) return e.errorDetails?.message ?? e.errorCode.name;
     if (e is PlatformException) return e.message ?? e.code;
-    return e.toString();
+    return e.toString().replaceFirst('Exception: ', '');
   }
 
   @override
@@ -392,7 +412,7 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
                     ValueListenableBuilder<MobileScannerState>(
                       valueListenable: _controller,
                       builder: (context, st, _) {
-                        final on = st.torchState == TorchState.on;
+                        final on = camara.esNavegador ? _linternaWeb : st.torchState == TorchState.on;
                         return IconButton(
                           tooltip: 'Linterna',
                           icon: Icon(on ? Icons.flashlight_on_rounded : Icons.flashlight_off_rounded,
