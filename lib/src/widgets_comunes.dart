@@ -231,13 +231,16 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
     ],
   );
   bool _detectado = false;
-  bool _linterna = false;
   double _zoom = 0;
   double _zoomInicioPellizco = 0;
+  double _zoomInicial = 0;
+  bool _zoomInicialAplicado = false;
+  String? _aviso;
 
   @override
   void initState() {
     super.initState();
+    _controller.addListener(_alCambiarCamara);
     _cargarZoom();
   }
 
@@ -249,17 +252,29 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
         z = prefs.getDouble(_clavePrefZoom) ?? 0;
       } catch (_) {}
     }
-    // La cámara tarda un poco en partir: se aplica el zoom después
-    await Future.delayed(const Duration(milliseconds: 450));
-    if (mounted) await _ponerZoom(z, guardar: false);
+    _zoomInicial = z;
+    if (mounted) setState(() => _zoom = z);
+    _alCambiarCamara();
   }
 
+  /// Cuando la cámara ya está funcionando se aplica el zoom recordado (antes no lo acepta).
+  void _alCambiarCamara() {
+    if (_zoomInicialAplicado || !_controller.value.isRunning) return;
+    _zoomInicialAplicado = true;
+    if (_zoomInicial > 0) _ponerZoom(_zoomInicial, guardar: false);
+  }
+
+  // Zoom y linterna van directo a la cámara (sin pasar por los chequeos del controlador, que en algunos
+  // teléfonos quedaban en "no iniciado" y descartaban la orden sin avisar).
   Future<void> _ponerZoom(double z, {bool guardar = true}) async {
     final v = z.clamp(0.0, 1.0).toDouble();
     if (mounted) setState(() => _zoom = v);
     try {
-      await _controller.setZoomScale(v);
-    } catch (_) {}
+      await MobileScannerPlatform.instance.setZoomScale(v);
+      if (mounted && _aviso != null) setState(() => _aviso = null);
+    } catch (e) {
+      if (mounted) setState(() => _aviso = 'Zoom no disponible: ${_textoError(e)}');
+    }
     _zoomRecordado = v;
     if (guardar) {
       try {
@@ -283,8 +298,24 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
     }
   }
 
+  Future<void> _alternarLinterna() async {
+    try {
+      await MobileScannerPlatform.instance.toggleTorch();
+      if (mounted && _aviso != null) setState(() => _aviso = null);
+    } catch (e) {
+      if (mounted) setState(() => _aviso = 'Linterna no disponible: ${_textoError(e)}');
+    }
+  }
+
+  String _textoError(Object e) {
+    if (e is MobileScannerException) return e.errorDetails?.message ?? e.errorCode.name;
+    if (e is PlatformException) return e.message ?? e.code;
+    return e.toString();
+  }
+
   @override
   void dispose() {
+    _controller.removeListener(_alCambiarCamara);
     _controller.dispose();
     super.dispose();
   }
@@ -357,15 +388,17 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
                   child: Row(children: [
                     Expanded(child: Text(widget.titulo,
                         style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w900))),
-                    IconButton(
-                      tooltip: 'Linterna',
-                      icon: Icon(_linterna ? Icons.flashlight_on_rounded : Icons.flashlight_off_rounded,
-                          color: _linterna ? Colors.yellowAccent : Colors.white, size: 28),
-                      onPressed: () async {
-                        try {
-                          await _controller.toggleTorch();
-                          if (mounted) setState(() => _linterna = !_linterna);
-                        } catch (_) {}
+                    // El ícono muestra el estado REAL de la linterna (lo informa la cámara)
+                    ValueListenableBuilder<MobileScannerState>(
+                      valueListenable: _controller,
+                      builder: (context, st, _) {
+                        final on = st.torchState == TorchState.on;
+                        return IconButton(
+                          tooltip: 'Linterna',
+                          icon: Icon(on ? Icons.flashlight_on_rounded : Icons.flashlight_off_rounded,
+                              color: on ? Colors.yellowAccent : Colors.white, size: 28),
+                          onPressed: _alternarLinterna,
+                        );
                       },
                     ),
                     IconButton(
@@ -380,9 +413,17 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
             // Indicación bajo el recuadro
             Positioned(
               top: ventana.bottom + 14, left: 24, right: 24,
-              child: const Text('Ponga la etiqueta dentro del recuadro.\nSi no enfoca, aléjese un poco y use el zoom.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.35)),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const Text('Ponga la etiqueta dentro del recuadro.\nSi no enfoca, aléjese un poco y use el zoom.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.35)),
+                if (_aviso != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(_aviso!, textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.orangeAccent, fontSize: 12, fontWeight: FontWeight.bold)),
+                  ),
+              ]),
             ),
             // Zoom
             Positioned(
