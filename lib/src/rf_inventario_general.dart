@@ -48,17 +48,98 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
 
   /// Escanear una ubicación desde la lista: abre su conteo ya validado.
   void _invgenBuscarUbicacionEscaneada(String raw) {
-    final u = _normalizarRackOCodigo(raw);
+    final u = _normalizarRackOCodigo(raw.trim().replaceAll(RegExp(r'-+$'), ''));
     if (u.isEmpty) return;
     final t = _invgenTareas.where((x) => x['ubicacion'] == u && x['estado'] == 'PENDIENTE').toList();
     if (t.isEmpty) {
       final hecha = _invgenTareas.any((x) => x['ubicacion'] == u);
-      _notificar(hecha ? '$u ya fue contada por usted.' : '$u no está asignada a usted en este inventario.',
-          color: Colors.orange);
+      if (hecha) {
+        _notificar('$u ya fue contada por usted.', color: Colors.orange);
+      } else {
+        // No está entre las suyas: puede ser de otro contador o no estar registrada. El servidor decide.
+        _invgenAgregarUbicacion(u);
+      }
       return;
     }
     t.sort((a, b) => ((b['ronda'] as num?) ?? 1).compareTo((a['ronda'] as num?) ?? 1));
     _abrirTareaInvgen(t.first, validada: true);
+  }
+
+  /// Ubicación que no está en el inventario (o no está registrada en el WMS): se agrega y se cuenta.
+  /// Devuelve {codigo, tipo} o null. [tipos] = clave → texto; el servidor valida el código.
+  Future<Map<String, String>?> _dialogoUbicacionNueva(String codigo, Map<String, String> tipos, String tipoDefecto,
+      {required String nombreInventario}) async {
+    final txt = TextEditingController(text: codigo);
+    String tipo = tipoDefecto;
+    return showDialog<Map<String, String>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+        title: const Text('Ubicación no está en su lista', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17)),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Si es un lugar real donde hay (o puede haber) mercadería y no está en el $nombreInventario, agréguelo y cuéntelo. '
+              'Si ya es de otro contador, el sistema le avisará.',
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569))),
+          const SizedBox(height: 10),
+          TextField(
+            controller: txt,
+            textCapitalization: TextCapitalization.characters,
+            inputFormatters: [UpperCaseTextFormatter()],
+            decoration: const InputDecoration(labelText: 'Ubicación', hintText: 'Ej: ZONA-ARENA-1', prefixIcon: Icon(Icons.place_outlined)),
+          ),
+          const SizedBox(height: 10),
+          const Text('¿Cómo se cuenta?', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+          Wrap(spacing: 6, runSpacing: 4, children: [
+            for (final e in tipos.entries)
+              ChoiceChip(label: Text(e.value, style: const TextStyle(fontSize: 11.5)), selected: tipo == e.key,
+                  onSelected: (_) => setD(() => tipo = e.key)),
+          ]),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCELAR')),
+          ElevatedButton(
+            onPressed: () {
+              final c = txt.text.trim().toUpperCase().replaceAll(RegExp(r'\s+'), '-').replaceAll(RegExp(r'-+$'), '');
+              if (c.length < 2) return;
+              Navigator.pop(ctx, {'codigo': c, 'tipo': tipo});
+            },
+            child: const Text('AGREGAR Y CONTAR'),
+          ),
+        ],
+      )),
+    );
+  }
+
+  String _tipoPorCodigo(String c, {String piso = 'OTRAS'}) {
+    if (RegExp(r'^[A-Z]-\d{2}-01$').hasMatch(c) || c == 'FARMACIA' || c == 'ESTANTE-GIWI') return 'PICKING';
+    if (RegExp(r'^[A-Z]-\d{2}-\d{2}$').hasMatch(c)) return 'ALTURA';
+    return piso;
+  }
+
+  Future<void> _invgenAgregarUbicacion([String codigo = '']) async {
+    if (_invgenEvento == null) return;
+    final r = await _dialogoUbicacionNueva(codigo, const {
+      'OTRAS': 'Piso / zona (pallets)',
+      'PICKING': 'Picking / estante (sin LPN)',
+      'ALTURA': 'Rack en altura',
+    }, _tipoPorCodigo(codigo), nombreInventario: 'inventario');
+    if (r == null) return;
+    try {
+      final res = Map<String, dynamic>.from(await supabase.rpc('wms_invgen_agregar_ubicacion', params: {
+        'p_bodega': bodegaActiva, 'p_ubicacion': r['codigo'], 'p_tipo': r['tipo'], 'p_usuario': _usuarioRf(),
+      }) as Map);
+      await _cargarInvgen();
+      if (!mounted) return;
+      final t = _invgenTareas.where((x) => x['id'] == res['id']).toList();
+      _notificar(res['agregada'] == true
+          ? '${res['ubicacion']} agregada al inventario${res['creada_en_maestra'] == true ? ' (nueva en el WMS)' : ''}. Cuéntela.'
+          : '${res['ubicacion']} ya estaba en el inventario: ahora es suya.', color: const Color(0xFF047857));
+      if (t.isNotEmpty) _abrirTareaInvgen(t.first, validada: true);
+    } catch (e, st) {
+      registrarErrorApp('INVENTARIO_GENERAL', e, st);
+      final m = _mensajeError(e);
+      _notificar(m.contains('wms_invgen_agregar_ubicacion') ? 'Falta actualizar el sistema (script 103).' : m,
+          color: const Color(0xFFB91C1C));
+    }
   }
 
   void _invgenValidarUbicacion(String raw) {
@@ -742,6 +823,14 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                 },
               ),
               const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => _invgenAgregarUbicacion(),
+                  icon: const Icon(Icons.add_location_alt_outlined, size: 18),
+                  label: const Text('UBICACIÓN QUE NO ESTÁ EN LA LISTA', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                ),
+              ),
               Wrap(spacing: 6, children: [
                 for (final f in ['TODAS', 'ALTURA', 'PICKING', 'OTRAS'])
                   ChoiceChip(

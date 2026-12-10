@@ -202,47 +202,263 @@ class _DialogoEscanerVivo extends StatefulWidget {
   State<_DialogoEscanerVivo> createState() => _DialogoEscanerVivoState();
 }
 
+/// Escáner de cámara a pantalla completa (mismo uso que antes: showDialog<String> → valor leído o null).
+/// Mejoras para lecturas de LPN, QR y códigos de caja:
+///  · Cámara en alta resolución (1080p): lee etiquetas desde más lejos, donde el teléfono sí enfoca.
+///  · Zoom con botones, barra o pellizco (se recuerda): conviene alejarse 20–30 cm y acercar con zoom.
+///  · Solo los formatos que usamos (QR, Code128/GS1-128, DataMatrix, EAN/UPC, Code39, ITF): más rápido y sin lecturas raras.
+///  · Lee solo dentro del recuadro (si hay varias etiquetas juntas, toma la del centro).
+///  · Vibración y sonido al leer; linterna.
 class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
+  static const _clavePrefZoom = 'escaner_zoom';
+  static double? _zoomRecordado;
+
   final MobileScannerController _controller = MobileScannerController(
-    detectionSpeed: DetectionSpeed.normal, // <-- Cambiar a normal para Web
+    detectionSpeed: DetectionSpeed.normal,
+    detectionTimeoutMs: 200,
     facing: CameraFacing.back,
+    cameraResolution: const Size(1920, 1080),
+    formats: const [
+      BarcodeFormat.qrCode,
+      BarcodeFormat.code128,
+      BarcodeFormat.dataMatrix,
+      BarcodeFormat.ean13,
+      BarcodeFormat.ean8,
+      BarcodeFormat.upcA,
+      BarcodeFormat.upcE,
+      BarcodeFormat.code39,
+      BarcodeFormat.itf,
+    ],
   );
   bool _detectado = false;
+  bool _linterna = false;
+  double _zoom = 0;
+  double _zoomInicioPellizco = 0;
 
   @override
-  void dispose() { _controller.dispose(); super.dispose(); }
+  void initState() {
+    super.initState();
+    _cargarZoom();
+  }
+
+  Future<void> _cargarZoom() async {
+    double z = _zoomRecordado ?? 0;
+    if (_zoomRecordado == null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        z = prefs.getDouble(_clavePrefZoom) ?? 0;
+      } catch (_) {}
+    }
+    // La cámara tarda un poco en partir: se aplica el zoom después
+    await Future.delayed(const Duration(milliseconds: 450));
+    if (mounted) await _ponerZoom(z, guardar: false);
+  }
+
+  Future<void> _ponerZoom(double z, {bool guardar = true}) async {
+    final v = z.clamp(0.0, 1.0).toDouble();
+    if (mounted) setState(() => _zoom = v);
+    try {
+      await _controller.setZoomScale(v);
+    } catch (_) {}
+    _zoomRecordado = v;
+    if (guardar) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setDouble(_clavePrefZoom, v);
+      } catch (_) {}
+    }
+  }
+
+  void _alDetectar(BarcodeCapture capture) {
+    if (_detectado) return;
+    for (final barcode in capture.barcodes) {
+      final valor = barcode.rawValue;
+      if (valor != null && valor.trim().isNotEmpty) {
+        _detectado = true;
+        HapticFeedback.mediumImpact();
+        SystemSound.play(SystemSoundType.click);
+        Navigator.of(context).pop(valor.trim().toUpperCase());
+        break;
+      }
+    }
+  }
 
   @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.titulo, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-      content: SizedBox(
-        width: 340, height: 340,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              MobileScanner(
-                controller: _controller,
-                onDetect: (capture) {
-                  if (_detectado) return;
-                  for (final barcode in capture.barcodes) {
-                    final valor = barcode.rawValue;
-                    if (valor != null && valor.trim().isNotEmpty) {
-                      _detectado = true; Navigator.of(context).pop(valor.trim().toUpperCase()); break;
-                    }
-                  }
-                },
-              ),
-              Container(width: 220, height: 140, decoration: BoxDecoration(border: Border.all(color: Colors.greenAccent, width: 2.5), borderRadius: BorderRadius.circular(12))),
-            ],
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Widget _botonZoom(String texto, double valor) {
+    final activo = (_zoom - valor).abs() < 0.03;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      child: Material(
+        color: activo ? Colors.greenAccent : const Color(0xFF334155),
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: () => _ponerZoom(valor),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+            child: Text(texto, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14,
+                color: activo ? Colors.black : Colors.white)),
           ),
         ),
       ),
-      actions: [IconButton(tooltip: 'Linterna Flash', icon: const Icon(Icons.flash_on_rounded), onPressed: () => _controller.toggleTorch()), TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancelar'))],
     );
   }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      insetPadding: EdgeInsets.zero,
+      backgroundColor: Colors.black,
+      shape: const RoundedRectangleBorder(),
+      child: SizedBox.expand(
+        child: LayoutBuilder(builder: (context, c) {
+          // Recuadro de lectura: ancho para códigos de barra, con alto suficiente para un QR
+          final ancho = (c.maxWidth * 0.82).clamp(220.0, 520.0).toDouble();
+          final alto = (ancho * 0.62).clamp(150.0, 320.0).toDouble();
+          final centro = Offset(c.maxWidth / 2, c.maxHeight * 0.44);
+          final ventana = Rect.fromCenter(center: centro, width: ancho, height: alto);
+          return Stack(children: [
+            Positioned.fill(
+              child: GestureDetector(
+                onScaleStart: (_) => _zoomInicioPellizco = _zoom,
+                onScaleUpdate: (d) {
+                  if (d.pointerCount < 2) return;
+                  _ponerZoom(_zoomInicioPellizco + (d.scale - 1) * 0.35, guardar: false);
+                },
+                onScaleEnd: (_) => _ponerZoom(_zoom),
+                child: MobileScanner(
+                  controller: _controller,
+                  scanWindow: ventana,
+                  onDetect: _alDetectar,
+                  errorBuilder: (context, error, child) => Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text('No se pudo abrir la cámara (${error.errorCode.name}). Revise el permiso de cámara de la app.',
+                          textAlign: TextAlign.center, style: const TextStyle(color: Colors.white)),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            // Oscurece fuera del recuadro
+            Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: _MarcoEscaner(ventana)))),
+            // Barra superior
+            Positioned(
+              top: 0, left: 0, right: 0,
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 4, 0),
+                  child: Row(children: [
+                    Expanded(child: Text(widget.titulo,
+                        style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w900))),
+                    IconButton(
+                      tooltip: 'Linterna',
+                      icon: Icon(_linterna ? Icons.flashlight_on_rounded : Icons.flashlight_off_rounded,
+                          color: _linterna ? Colors.yellowAccent : Colors.white, size: 28),
+                      onPressed: () async {
+                        try {
+                          await _controller.toggleTorch();
+                          if (mounted) setState(() => _linterna = !_linterna);
+                        } catch (_) {}
+                      },
+                    ),
+                    IconButton(
+                      tooltip: 'Cerrar',
+                      icon: const Icon(Icons.close_rounded, color: Colors.white, size: 30),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+            // Indicación bajo el recuadro
+            Positioned(
+              top: ventana.bottom + 14, left: 24, right: 24,
+              child: const Text('Ponga la etiqueta dentro del recuadro.\nSi no enfoca, aléjese un poco y use el zoom.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.35)),
+            ),
+            // Zoom
+            Positioned(
+              left: 0, right: 0, bottom: 0,
+              child: SafeArea(
+                top: false,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                  color: Colors.black.withAlpha(150),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      _botonZoom('Normal', 0),
+                      _botonZoom('Zoom ×2', 0.15),
+                      _botonZoom('Zoom ×3', 0.3),
+                    ]),
+                    Row(children: [
+                      const Icon(Icons.zoom_out_rounded, color: Colors.white70),
+                      Expanded(
+                        child: Slider(
+                          value: _zoom,
+                          activeColor: Colors.greenAccent,
+                          inactiveColor: Colors.white24,
+                          onChanged: (v) => _ponerZoom(v, guardar: false),
+                          onChangeEnd: (v) => _ponerZoom(v),
+                        ),
+                      ),
+                      const Icon(Icons.zoom_in_rounded, color: Colors.white70),
+                    ]),
+                  ]),
+                ),
+              ),
+            ),
+          ]);
+        }),
+      ),
+    );
+  }
+}
+
+/// Oscurece todo menos el recuadro de lectura y dibuja sus esquinas.
+class _MarcoEscaner extends CustomPainter {
+  final Rect ventana;
+  _MarcoEscaner(this.ventana);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = RRect.fromRectAndRadius(ventana, const Radius.circular(14));
+    final fondo = Path()
+      ..addRect(Offset.zero & size)
+      ..addRRect(r)
+      ..fillType = PathFillType.evenOdd;
+    canvas.drawPath(fondo, Paint()..color = Colors.black.withAlpha(140));
+    final p = Paint()
+      ..color = Colors.greenAccent
+      ..strokeWidth = 5
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    const l = 30.0;
+    final a = ventana;
+    for (final e in [
+      [a.topLeft, const Offset(l, 0), const Offset(0, l)],
+      [a.topRight, const Offset(-l, 0), const Offset(0, l)],
+      [a.bottomLeft, const Offset(l, 0), const Offset(0, -l)],
+      [a.bottomRight, const Offset(-l, 0), const Offset(0, -l)],
+    ]) {
+      canvas.drawLine(e[0], e[0] + e[1], p);
+      canvas.drawLine(e[0], e[0] + e[2], p);
+    }
+    canvas.drawRRect(r, Paint()
+      ..color = Colors.greenAccent.withAlpha(90)
+      ..strokeWidth = 1.5
+      ..style = PaintingStyle.stroke);
+  }
+
+  @override
+  bool shouldRepaint(covariant _MarcoEscaner old) => old.ventana != ventana;
 }
 
 class _TarjetaMovil extends StatelessWidget {

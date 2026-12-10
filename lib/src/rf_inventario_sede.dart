@@ -68,11 +68,41 @@ extension _RfInventarioSede on _TerminalRfScreenState {
     final t = _peTareas.where((x) => x['ubicacion'] == u && x['estado'] == 'PENDIENTE').toList();
     if (t.isEmpty) {
       final hecha = _peTareas.any((x) => x['ubicacion'] == u);
-      _notificar(hecha ? '$u ya fue contada por usted.' : '$u no está asignada a usted en este inventario.', color: Colors.orange);
+      if (hecha) {
+        _notificar('$u ya fue contada por usted.', color: Colors.orange);
+      } else {
+        _peAgregarUbicacion(u);
+      }
       return;
     }
     t.sort((a, b) => ((b['ronda'] as num?) ?? 1).compareTo((a['ronda'] as num?) ?? 1));
     _peAbrirTarea(t.first, validada: true);
+  }
+
+  Future<void> _peAgregarUbicacion([String codigo = '']) async {
+    if (_peEvento == null) return;
+    final r = await _dialogoUbicacionNueva(codigo, const {
+      'PISO': 'Piso / zona',
+      'PICKING': 'Picking / estante',
+      'ALTURA': 'Rack en altura',
+    }, _tipoPorCodigo(codigo, piso: 'PISO'), nombreInventario: 'inventario de $_invNombre');
+    if (r == null) return;
+    try {
+      final res = Map<String, dynamic>.from(await supabase.rpc('${_invPre}_agregar_ubicacion', params: {
+        'p_ubicacion': r['codigo'], 'p_tipo': r['tipo'], 'p_usuario': _usuarioRf(),
+      }) as Map);
+      await _cargarPeru();
+      if (!mounted) return;
+      final t = _peTareas.where((x) => x['id'] == res['id']).toList();
+      _notificar(res['agregada'] == true
+          ? '${res['ubicacion']} agregada al inventario. Cuéntela.'
+          : '${res['ubicacion']} ya estaba en el inventario: ahora es suya.', color: const Color(0xFF047857));
+      if (t.isNotEmpty) _peAbrirTarea(t.first, validada: true);
+    } catch (e, st) {
+      registrarErrorApp(_invTag, e, st);
+      final m = _mensajeError(e);
+      _notificar(m.contains('_agregar_ubicacion') ? 'Falta actualizar el sistema (script 103).' : m, color: const Color(0xFFB91C1C));
+    }
   }
 
   void _peValidarUbicacion(String raw) {
@@ -420,7 +450,14 @@ extension _RfInventarioSede on _TerminalRfScreenState {
                     _txtPeUbic.clear();
                   },
                 ),
-                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => _peAgregarUbicacion(),
+                    icon: const Icon(Icons.add_location_alt_outlined, size: 18),
+                    label: const Text('UBICACIÓN QUE NO ESTÁ EN LA LISTA', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  ),
+                ),
                 FilterChip(
                   label: const Text('Ver contadas', style: TextStyle(fontSize: 11)),
                   selected: _peVerHechas,
