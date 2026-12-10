@@ -210,7 +210,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.09.1';
+const String kVersionApp = '2026.12.09.2';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -909,6 +909,8 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   final Map<String, String> _vencRecibidoTraslado = {};
   // Lotes adicionales de una línea (Santiago mandó cajas de otro lote/fecha): clave -> [{lote, venc, unidades}]
   final Map<String, List<Map<String, dynamic>>> _partesExtraTraslado = {};
+  // Productos que llegaron en el pallet pero no venían en su packing (Santiago no los escaneó): sku, descripcion, multiplo, lote, venc, unidades
+  final List<Map<String, dynamic>> _extrasTraslado = [];
   final TextEditingController _txtLpnTraslado = TextEditingController();
   final TextEditingController _txtScanTraslado = TextEditingController();
 

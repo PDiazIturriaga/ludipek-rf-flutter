@@ -98,6 +98,7 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
       _loteRecibidoTraslado.clear();
       _vencRecibidoTraslado.clear();
       _partesExtraTraslado.clear();
+      _extrasTraslado.clear();
       _txtLpnTraslado.clear();
       _pasoTraslado = 2;
     });
@@ -304,10 +305,167 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
           (sinCeros(c) == buscado || (nucleoBuscado != null && nucleoGtin(c) == nucleoBuscado)));
     }).toList();
     if (lineas.isEmpty) {
-      _notificar('El producto $cod no viene en este pallet.', color: Colors.red);
+      final sumar = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('No viene en este pallet', style: TextStyle(fontWeight: FontWeight.bold)),
+          content: Text('El producto $cod no está en el packing del pallet ${_palletTraslado?['lpn'] ?? ''}.\n\n'
+              'Si llegó físicamente en el pallet (en Santiago no lo escanearon), súmelo para que entre al stock de Concepción.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('NO, ME EQUIVOQUÉ')),
+            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('SUMAR PRODUCTO')),
+          ],
+        ),
+      );
+      if (sumar == true) await _sumarProductoExtraTraslado(codigo: cod);
       return;
     }
     await _editarLineaTraslado(lineas.first);
+  }
+
+  /// Producto que llegó en el pallet pero no venía en su packing (en Santiago no lo escanearon).
+  /// [editar]: índice en _extrasTraslado para corregirlo.
+  Future<void> _sumarProductoExtraTraslado({String? codigo, int? editar}) async {
+    final p = _palletTraslado;
+    if (p == null) return;
+    Map<String, dynamic>? prod = editar != null ? Map<String, dynamic>.from(_extrasTraslado[editar]) : null;
+    final txtCodigo = TextEditingController(text: codigo ?? '');
+    final txtCajas = TextEditingController();
+    final txtSueltas = TextEditingController();
+    final txtLote = TextEditingController(text: prod?['lote'] ?? '');
+    final txtVenc = TextEditingController(text: prod?['venc'] ?? '');
+    int mult() => prod == null ? 1 : (_aEntero(prod!['multiplo']) < 1 ? 1 : _aEntero(prod!['multiplo']));
+    if (prod != null) {
+      final u = _aEntero(prod['unidades']);
+      txtCajas.text = mult() > 1 ? '${u ~/ mult()}' : '';
+      txtSueltas.text = '${mult() > 1 ? u % mult() : u}';
+    }
+    String? error;
+    bool buscando = false;
+
+    Future<void> buscar(void Function(void Function()) setD) async {
+      var cod = txtCodigo.text.trim().toUpperCase();
+      final digitos = cod.replaceAll(RegExp(r'[^0-9]'), '');
+      if (digitos.length >= 16 && (cod.startsWith('(01)') || digitos.startsWith('01'))) cod = digitos.substring(2, 16);
+      if (cod.isEmpty) return;
+      setD(() { buscando = true; error = null; });
+      try {
+        final res = await rpcLectura('wms_traslado_buscar_producto', {'p_codigo': cod});
+        if (res == null) {
+          setD(() { prod = null; error = 'El código $cod no está en la maestra de productos.'; });
+        } else {
+          final r = Map<String, dynamic>.from(res as Map);
+          final sku = (r['sku'] ?? '').toString().toUpperCase();
+          if (_lineasPalletTraslado(p).any((l) => (l['sku'] ?? '').toString().toUpperCase() == sku)) {
+            setD(() { prod = null; error = '$sku SÍ viene en este pallet: cierre esta ventana y anote las unidades de más en su línea (lápiz).'; });
+          } else {
+            setD(() => prod = r);
+          }
+        }
+      } catch (e) {
+        setD(() => error = 'No se pudo buscar el producto: ${_mensajeError(e)}');
+      } finally {
+        setD(() => buscando = false);
+      }
+    }
+
+    final guardar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
+        if (codigo != null && prod == null && !buscando && error == null && txtCodigo.text.isNotEmpty) {
+          codigo = null;
+          Future.microtask(() => buscar(setD));
+        }
+        final m = mult();
+        final total = (int.tryParse(txtCajas.text) ?? 0) * m + (int.tryParse(txtSueltas.text) ?? 0);
+        return AlertDialog(
+          title: const Text('Sumar producto que no venía', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18)),
+          content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Pallet ${p['lpn']}: el producto llegó físicamente pero no está en su packing.',
+                style: const TextStyle(fontSize: 12, color: Color(0xFF475569))),
+            const SizedBox(height: 8),
+            if (editar == null)
+              Row(children: [
+                Expanded(child: TextField(controller: txtCodigo, autofocus: prod == null, textCapitalization: TextCapitalization.characters,
+                    inputFormatters: [UpperCaseTextFormatter()], onSubmitted: (_) => buscar(setD),
+                    decoration: const InputDecoration(labelText: 'Código de barras o SKU', prefixIcon: Icon(Icons.barcode_reader)))),
+                IconButton(tooltip: 'Escanear', icon: const Icon(Icons.qr_code_scanner), onPressed: () async {
+                  final cod = await showDialog<String>(context: ctx, builder: (_) => const _DialogoEscanerVivo(titulo: 'Escanear producto'));
+                  if (cod != null && cod.trim().isNotEmpty) {
+                    txtCodigo.text = cod.trim().toUpperCase();
+                    await buscar(setD);
+                  }
+                }),
+                IconButton(tooltip: 'Buscar', icon: const Icon(Icons.search), onPressed: () => buscar(setD)),
+              ]),
+            if (buscando) const Padding(padding: EdgeInsets.all(8), child: LinearProgressIndicator()),
+            if (error != null)
+              Padding(padding: const EdgeInsets.only(top: 6), child: Text(error!,
+                  style: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.bold, fontSize: 12.5))),
+            if (prod != null) ...[
+              const SizedBox(height: 6),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(color: const Color(0xFFFFF7ED), borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFFDBA74))),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${prod!['sku']}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                  Text('${prod!['descripcion'] ?? ''}', style: const TextStyle(fontSize: 12)),
+                  if (m > 1) Text('Caja de $m UN', style: const TextStyle(fontSize: 11.5, color: Color(0xFF9A3412))),
+                ]),
+              ),
+              const SizedBox(height: 8),
+              Row(children: [
+                if (m > 1) ...[
+                  Expanded(child: TextField(controller: txtCajas, keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'Cajas'), onChanged: (_) => setD(() {}))),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(child: TextField(controller: txtSueltas, keyboardType: TextInputType.number,
+                    decoration: InputDecoration(labelText: m > 1 ? 'Sueltas (UN)' : 'Unidades'), onChanged: (_) => setD(() {}))),
+              ]),
+              const SizedBox(height: 6),
+              Text('Total: $total UN', style: const TextStyle(fontWeight: FontWeight.w900, color: Color(0xFFB45309))),
+              TextField(controller: txtLote, textCapitalization: TextCapitalization.characters,
+                  inputFormatters: [UpperCaseTextFormatter()], decoration: const InputDecoration(labelText: 'Lote en la caja')),
+              TextField(controller: txtVenc, keyboardType: TextInputType.datetime,
+                  decoration: const InputDecoration(labelText: 'Vencimiento (DD-MM-AAAA)', hintText: 'Ej: 31-12-2027 o S/F')),
+            ],
+          ])),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCELAR')),
+            ElevatedButton(onPressed: (prod == null || total <= 0) ? null : () => Navigator.pop(ctx, true),
+                child: const Text('SUMAR')),
+          ],
+        );
+      }),
+    );
+    if (guardar != true || prod == null) return;
+    final m = mult();
+    final unidades = (int.tryParse(txtCajas.text) ?? 0) * m + (int.tryParse(txtSueltas.text) ?? 0);
+    final lote = txtLote.text.trim().toUpperCase();
+    var venc = txtVenc.text.trim().toUpperCase();
+    venc = (venc == 'S/F' || venc == 'S-F' || venc == 'SF') ? 'S/F' : venc.replaceAll('/', '-');
+    if (venc.isNotEmpty && venc != 'S/F' && !RegExp(r'^\d{2}-\d{2}-\d{4}$').hasMatch(venc)) {
+      _notificar('Vencimiento inválido: use DD-MM-AAAA (ej. 31-12-2027).', color: Colors.red);
+      return;
+    }
+    final nuevo = {'sku': prod!['sku'], 'descripcion': prod!['descripcion'], 'multiplo': m,
+                   'lote': lote, 'venc': venc, 'unidades': unidades};
+    setState(() {
+      if (editar != null) {
+        _extrasTraslado[editar] = nuevo;
+      } else {
+        // Mismo SKU, lote y vencimiento: se suman
+        final i = _extrasTraslado.indexWhere((x) => x['sku'] == nuevo['sku'] && x['lote'] == lote && x['venc'] == venc);
+        if (i >= 0) {
+          _extrasTraslado[i] = {...nuevo, 'unidades': _aEntero(_extrasTraslado[i]['unidades']) + unidades};
+        } else {
+          _extrasTraslado.add(nuevo);
+        }
+      }
+    });
   }
 
   Future<String?> _pedirMotivoTraslado(String titulo, List<String> detalle, List<String> motivos) async {
@@ -381,15 +539,19 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
       _notificar('Faltan $sinRevisar producto(s) por revisar. Confírmelos uno a uno o use TODO CONFORME.', color: Colors.orange);
       return;
     }
-    if (lineas.every((l) => (_recibidoTraslado[l['clave'].toString()] ?? 0) == 0)) {
+    if (lineas.every((l) => (_recibidoTraslado[l['clave'].toString()] ?? 0) == 0) && _extrasTraslado.isEmpty) {
       _notificar('No hay unidades contadas. Si el pallet no llegó, vuelva y use "Pallets que no llegaron".', color: Colors.orange);
       return;
     }
-    final difs = lineas.map(_diferenciaLineaTraslado).whereType<String>().toList();
+    final difs = [
+      ...lineas.map(_diferenciaLineaTraslado).whereType<String>(),
+      ..._extrasTraslado.map((x) => '${x['sku']}: no venía en el packing, llegaron ${x['unidades']} UN'),
+    ];
     String? motivo;
     if (difs.isNotEmpty) {
       motivo = await _pedirMotivoTraslado('Recibir con diferencias', difs, const [
-        'Faltan cajas o unidades', 'Sobran cajas o unidades', 'Producto dañado en el viaje', 'Lote o vencimiento distinto', 'Otro']);
+        'Faltan cajas o unidades', 'Sobran cajas o unidades', 'Llegó producto que no venía en el packing',
+        'Producto dañado en el viaje', 'Lote o vencimiento distinto', 'Otro']);
       if (motivo == null) return;
     }
     await _enviarRecepcionPalletTraslado(motivo: motivo);
@@ -425,7 +587,10 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
                 ...extras.map((p) => {'lote': p['lote'], 'vencimiento': p['venc'], 'unidades': p['unidades']}),
               ],
           };
-        }).toList(),
+        }).toList()
+          ..addAll(_extrasTraslado.map((x) => {
+                'extra': true, 'sku': x['sku'], 'lote': x['lote'], 'vencimiento': x['venc'], 'unidades': x['unidades'],
+              })),
         'p_usuario': _usuarioRf(),
         'p_observacion': motivo,
         'p_lpn_nuevo': lpnNuevo,
@@ -453,6 +618,18 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
     }
     if (!mounted) return;
     setState(() => _guardandoTraslado = false);
+    if (_extrasTraslado.isNotEmpty && r['productos_extra'] == null) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Productos sumados NO registrados', style: TextStyle(fontWeight: FontWeight.bold)),
+          content: Text('El pallet se recibió, pero el sistema todavía no acepta productos que no venían '
+              '(${_extrasTraslado.map((x) => x['sku']).join(', ')}). Avise al administrador del WMS.'),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('ENTENDIDO'))],
+        ),
+      );
+    }
+    if (!mounted) return;
     final destino = (r['lpn_destino'] ?? p['lpn']).toString();
     final estadoOt = (r['estado_ot'] ?? '').toString();
     final conDif = (r['resultado'] ?? '') != 'RECIBIDO_CCP';
@@ -715,7 +892,7 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
     final p = _palletTraslado!;
     final lineas = _lineasPalletTraslado(p);
     final revisadas = lineas.where((l) => _recibidoTraslado.containsKey(l['clave'].toString())).length;
-    final hayDif = lineas.any((l) => _diferenciaLineaTraslado(l) != null);
+    final hayDif = lineas.any((l) => _diferenciaLineaTraslado(l) != null) || _extrasTraslado.isNotEmpty;
     final completo = revisadas == lineas.length && lineas.isNotEmpty;
     return Column(children: [
       Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 12), children: [
@@ -787,6 +964,45 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
             ]),
           );
         }),
+        if (_extrasTraslado.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text('NO VENÍAN EN EL PACKING (${_extrasTraslado.length})',
+              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, color: Color(0xFF9A3412))),
+          const SizedBox(height: 4),
+          ..._extrasTraslado.asMap().entries.map((en) {
+            final x = en.value;
+            final mult = _aEntero(x['multiplo']) < 1 ? 1 : _aEntero(x['multiplo']);
+            final lote = (x['lote'] ?? '').toString();
+            final venc = (x['venc'] ?? '').toString();
+            return Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
+              decoration: BoxDecoration(color: const Color(0xFFFFF7ED), borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: const Color(0xFFF97316), width: 1.4)),
+              child: Row(children: [
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${x['sku']}  · SUMADO', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
+                  Text('${x['descripcion'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
+                  const SizedBox(height: 2),
+                  Text('Llegó: ${_textoCajasTraslado(_aEntero(x['unidades']), mult)} · Lote ${lote.isEmpty ? 'S/L' : lote} · ${venc.isEmpty ? 'S/F' : venc}',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFFB45309))),
+                ])),
+                IconButton(tooltip: 'Corregir', onPressed: () => _sumarProductoExtraTraslado(editar: en.key),
+                    icon: const Icon(Icons.edit_note_rounded, color: Color(0xFFB45309))),
+                IconButton(tooltip: 'Quitar', onPressed: () => setState(() => _extrasTraslado.removeAt(en.key)),
+                    icon: const Icon(Icons.delete_outline, color: Colors.red)),
+              ]),
+            );
+          }),
+        ],
+        SizedBox(width: double.infinity, child: OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(side: const BorderSide(color: Color(0xFFF97316), width: 1.3)),
+          onPressed: () => _sumarProductoExtraTraslado(),
+          icon: const Icon(Icons.add_box_outlined, color: Color(0xFFC2410C)),
+          label: const Text('SUMAR PRODUCTO QUE NO VENÍA', style: TextStyle(color: Color(0xFFC2410C), fontWeight: FontWeight.bold)),
+        )),
+        const Text('Úselo si en el pallet llegó un producto que no está en esta lista (en Santiago no lo escanearon).',
+            style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
       ])),
       SafeArea(top: false, child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
