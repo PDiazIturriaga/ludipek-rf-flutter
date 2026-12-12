@@ -36,71 +36,8 @@ extension _RfConsultaUniversal on _TerminalRfScreenState {
   }
 
   Widget _construirVistaMaestra() {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 86),
-      children: [
-        _TarjetaMovil(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('MAESTRA DE PRODUCTOS Y ENROLAMIENTO EAN', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-              const SizedBox(height: 8),
-              TextField(controller: _txtMSku, textCapitalization: TextCapitalization.characters, inputFormatters: [UpperCaseTextFormatter()], decoration: const InputDecoration(labelText: 'SKU')),
-              const SizedBox(height: 8),
-              TextField(controller: _txtMEan, textCapitalization: TextCapitalization.characters, inputFormatters: [UpperCaseTextFormatter()], decoration: InputDecoration(labelText: 'Escanear Código de Barras / EAN', prefixIcon: const Icon(Icons.barcode_reader), suffixIcon: IconButton(icon: const Icon(Icons.qr_code_scanner), onPressed: () => _escanearParaCampo(_txtMEan, 'Escanear EAN')))),
-              const SizedBox(height: 8),
-              TextField(controller: _txtMDesc, textCapitalization: TextCapitalization.characters, inputFormatters: [UpperCaseTextFormatter()], decoration: const InputDecoration(labelText: 'Descripción')),
-              const SizedBox(height: 8),
-              Row(children: [Expanded(child: TextField(controller: _txtMMarca, textCapitalization: TextCapitalization.characters, inputFormatters: [UpperCaseTextFormatter()], decoration: const InputDecoration(labelText: 'Marca'))), const SizedBox(width: 8), Expanded(child: TextField(controller: _txtMMult, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Múltiplo por Caja')))]),
-              const SizedBox(height: 8),
-              Row(children: [
-                Expanded(child: DropdownButtonFormField<String>(
-                  value: _mUnidadSeleccionada,
-                  decoration: const InputDecoration(labelText: 'Unidad de Medida', isDense: true),
-                  items: const [
-                    DropdownMenuItem(value: 'UNIDAD', child: Text('UNIDAD')),
-                    DropdownMenuItem(value: 'KG', child: Text('KILOGRAMO (KG)')),
-                    DropdownMenuItem(value: 'LT', child: Text('LITRO (LT)')),
-                  ],
-                  onChanged: (v) => setState(() => _mUnidadSeleccionada = v ?? 'UNIDAD'),
-                )),
-                const SizedBox(width: 8),
-                Expanded(child: TextField(controller: _txtMPeso, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Peso Bruto (KG)'))),
-              ]),
-              const SizedBox(height: 8),
-              Row(children: [
-                Expanded(child: TextField(controller: _txtMAlto, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Alto (CM)'))),
-                const SizedBox(width: 6),
-                Expanded(child: TextField(controller: _txtMAncho, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Ancho (CM)'))),
-                const SizedBox(width: 6),
-                Expanded(child: TextField(controller: _txtMLargo, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Largo (CM)'))),
-              ]),
-              const SizedBox(height: 14),
-              SizedBox(width: double.infinity, height: 46, child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF047857), foregroundColor: Colors.white), onPressed: () async {
-                    final sku = _txtMSku.text.trim().toUpperCase();
-                    if (sku.isEmpty) return;
-                    try {
-                      await supabase.from('maestra_sku').upsert({
-                        'sku': sku, 
-                        'codigo_barras': _txtMEan.text.trim().isEmpty ? sku : _txtMEan.text.trim().toUpperCase(), 
-                        'descripcion': _txtMDesc.text.trim().isEmpty ? 'SKU BODEGA' : _txtMDesc.text.trim().toUpperCase(), 
-                        'marca': _txtMMarca.text.trim().toUpperCase(), 
-                        'multiplo': int.tryParse(_txtMMult.text.trim()) ?? 1, 
-                        'unidad_medida': _mUnidadSeleccionada,
-                        'peso_kg': double.tryParse(_txtMPeso.text.trim()) ?? 0.0,
-                        'alto_cm': double.tryParse(_txtMAlto.text.trim()) ?? 0.0,
-                        'ancho_cm': double.tryParse(_txtMAncho.text.trim()) ?? 0.0,
-                        'largo_cm': double.tryParse(_txtMLargo.text.trim()) ?? 0.0,
-                      });
-                      final mantener = await _preguntarMantenerDatos(tituloMovimiento: 'SKU $sku Guardado en Maestra', detalleMovimiento: 'Marca: ${_txtMMarca.text} | Múltiplo: x${_txtMMult.text}', camposQueSeMantienen: 'Marca, Múltiplo y base de Descripción');
-                      setState(() { _txtMSku.clear(); _txtMEan.clear(); if (!mantener) { _txtMDesc.clear(); _txtMMarca.text = 'ESTANDAR'; _txtMMult.text = '1'; } });
-                    } catch (ex) { _notificar('Error guardando en Maestra: ${_mensajeError(ex)}', color: const Color(0xFFDC2626)); }
-                  }, icon: const Icon(Icons.save_outlined), label: const Text('GUARDAR EN MAESTRA SKU'))),
-            ],
-          ),
-        ),
-      ],
-    );
+    // Pantalla propia (rf_maestra_movil.dart): reconoce el SKU, trae los datos de la OC y maneja los empaques.
+    return _MaestraMovil(notificar: _notificar, mensajeError: _mensajeError);
   }
 
   Widget _construirDrawer() {
@@ -151,6 +88,14 @@ extension _RfConsultaUniversal on _TerminalRfScreenState {
                   DropdownMenuItem(
                     value: 'Bodega Concepcion',
                     child: Text('Bodega Concepcion', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  ),
+                  DropdownMenuItem(
+                    value: 'Bodega Peru Centrica',
+                    child: Text('Perú · Céntrica', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  ),
+                  DropdownMenuItem(
+                    value: 'Bodega Peru Trujillo',
+                    child: Text('Perú · Trujillo', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                   ),
                   DropdownMenuItem(
                     value: 'Bodega Peru',

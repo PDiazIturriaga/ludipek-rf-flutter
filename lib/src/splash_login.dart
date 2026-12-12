@@ -343,6 +343,8 @@ class _LoginScreenLudipekState extends State<LoginScreenLudipek> {
                   items: const [
                     DropdownMenuItem(value: 'Bodega Santiago', child: Text('BODEGA SANTIAGO (CD CENTRAL)')),
                     DropdownMenuItem(value: 'Bodega Concepcion', child: Text('BODEGA CONCEPCIÓN (CCP)')),
+                    DropdownMenuItem(value: 'Bodega Peru Centrica', child: Text('PERÚ · CÉNTRICA')),
+                    DropdownMenuItem(value: 'Bodega Peru Trujillo', child: Text('PERÚ · TRUJILLO')),
                     DropdownMenuItem(value: 'Bodega Peru', child: Text('BODEGA PERÚ (INVENTARIO)')),
                   ],
                   onChanged: (val) {

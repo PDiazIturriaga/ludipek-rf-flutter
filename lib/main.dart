@@ -37,6 +37,7 @@ part 'src/rf_carga_camion.dart';
 part 'src/rf_recepcion_ccp.dart';
 part 'src/rf_vistas.dart';
 part 'src/rf_consulta_universal.dart';
+part 'src/rf_maestra_movil.dart';
 
 // =====================================================================
 // 1. CONFIGURACIÓN DE SUPABASE Y SERVICIO DE VISIÓN IA
@@ -211,11 +212,13 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.10.4';
+const String kVersionApp = '2026.12.12.1';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
-bool esBodegaPeru(String? b) => (b ?? '').toUpperCase().replaceAll('Ú', 'U').contains('PERU');
+// Solo la antigua 'Bodega Peru' (inventario Perú en su esquema propio). Las bodegas Perú del WMS
+// ('Bodega Peru Centrica' y 'Bodega Peru Trujillo', script 105) funcionan como Santiago y Concepción.
+bool esBodegaPeru(String? b) => (b ?? '').trim().toUpperCase().replaceAll('Ú', 'U') == 'BODEGA PERU';
 
 /// Devuelve la versión mínima exigida por el servidor, o null si no se pudo consultar.
 Future<String?> versionMinimaServidor() async {
@@ -461,17 +464,6 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   String _msjUbiCiclico = 'Escanee o digite (Ej: C01N1)';
   Color _colorBordeSkuCiclico = const Color(0xFFCBD5E1);
 
-  // Variables Módulo 4: Maestra
-  final TextEditingController _txtMSku = TextEditingController();
-  final TextEditingController _txtMEan = TextEditingController();
-  final TextEditingController _txtMDesc = TextEditingController();
-  final TextEditingController _txtMMarca = TextEditingController(text: 'ESTANDAR');
-  final TextEditingController _txtMMult = TextEditingController(text: '1');
-  final TextEditingController _txtMPeso = TextEditingController(text: '0.0');
-  final TextEditingController _txtMAlto = TextEditingController(text: '0.0');
-  final TextEditingController _txtMAncho = TextEditingController(text: '0.0');
-  final TextEditingController _txtMLargo = TextEditingController(text: '0.0');
-  String _mUnidadSeleccionada = 'UNIDAD';
 
   @override
   void initState() {

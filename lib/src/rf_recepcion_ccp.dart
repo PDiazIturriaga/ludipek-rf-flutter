@@ -127,7 +127,12 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
     final clave = l['clave'].toString();
     final mult = _aEntero(l['multiplo']) < 1 ? 1 : _aEntero(l['multiplo']);
     final esperado = _aEntero(l['unidades']);
-    final actual = _recibidoTraslado[clave] ?? esperado;
+    // _recibidoTraslado guarda el TOTAL de la línea (primer lote + otros lotes). Al reabrir, el primer lote
+    // muestra solo lo suyo: si no, los otros lotes se sumaban dos veces.
+    final unidadesOtrosLotes = (_partesExtraTraslado[clave] ?? const [])
+        .fold<int>(0, (a, p) => a + _aEntero(p['unidades']));
+    final totalLinea = _recibidoTraslado[clave] ?? esperado;
+    final actual = totalLinea - unidadesOtrosLotes < 0 ? 0 : totalLinea - unidadesOtrosLotes;
     // Sin caja (múltiplo 1) todo va en "Unidades": el campo Cajas no se muestra y debe quedar en 0.
     final txtCajas = TextEditingController(text: mult > 1 ? '${actual ~/ mult}' : '0');
     final txtSueltas = TextEditingController(text: mult > 1 ? '${actual % mult}' : '$actual');
@@ -342,13 +347,15 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
     }
     String? error;
     bool buscando = false;
+    Map? lineaDelPallet; // el producto SÍ viene en el pallet: se ofrece abrir su línea
+    bool abrirLinea = false;
 
     Future<void> buscar(void Function(void Function()) setD) async {
       var cod = txtCodigo.text.trim().toUpperCase();
       final digitos = cod.replaceAll(RegExp(r'[^0-9]'), '');
       if (digitos.length >= 16 && (cod.startsWith('(01)') || digitos.startsWith('01'))) cod = digitos.substring(2, 16);
       if (cod.isEmpty) return;
-      setD(() { buscando = true; error = null; });
+      setD(() { buscando = true; error = null; lineaDelPallet = null; });
       try {
         final res = await rpcLectura('wms_traslado_buscar_producto', {'p_codigo': cod});
         if (res == null) {
@@ -356,8 +363,14 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
         } else {
           final r = Map<String, dynamic>.from(res as Map);
           final sku = (r['sku'] ?? '').toString().toUpperCase();
-          if (_lineasPalletTraslado(p).any((l) => (l['sku'] ?? '').toString().toUpperCase() == sku)) {
-            setD(() { prod = null; error = '$sku SÍ viene en este pallet: cierre esta ventana y anote las unidades de más en su línea (lápiz).'; });
+          final enPallet = _lineasPalletTraslado(p).where((l) => (l['sku'] ?? '').toString().toUpperCase() == sku).toList();
+          if (enPallet.isNotEmpty) {
+            setD(() {
+              prod = null;
+              lineaDelPallet = enPallet.first;
+              error = '$sku SÍ viene en este pallet. Para recibir unidades de más (sobrante) o de otro lote, '
+                  'toque ABRIR SU LÍNEA y anote todo lo que llegó.';
+            });
           } else {
             setD(() => prod = r);
           }
@@ -435,12 +448,23 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
           ])),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCELAR')),
-            ElevatedButton(onPressed: (prod == null || total <= 0) ? null : () => Navigator.pop(ctx, true),
-                child: const Text('SUMAR')),
+            if (lineaDelPallet != null)
+              ElevatedButton.icon(
+                icon: const Icon(Icons.edit),
+                label: const Text('ABRIR SU LÍNEA'),
+                onPressed: () { abrirLinea = true; Navigator.pop(ctx, false); },
+              )
+            else
+              ElevatedButton(onPressed: (prod == null || total <= 0) ? null : () => Navigator.pop(ctx, true),
+                  child: const Text('SUMAR')),
           ],
         );
       }),
     );
+    if (abrirLinea && lineaDelPallet != null) {
+      await _editarLineaTraslado(lineaDelPallet!);
+      return;
+    }
     if (guardar != true || prod == null) return;
     final m = mult();
     final unidades = (int.tryParse(txtCajas.text) ?? 0) * m + (int.tryParse(txtSueltas.text) ?? 0);
