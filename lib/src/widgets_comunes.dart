@@ -207,8 +207,11 @@ class _DialogoEscanerVivo extends StatefulWidget {
 ///  · Cámara en alta resolución (1080p): lee etiquetas desde más lejos, donde el teléfono sí enfoca.
 ///  · Zoom con botones, barra o pellizco (se recuerda): conviene alejarse 20–30 cm y acercar con zoom.
 ///  · Solo los formatos que usamos (QR, Code128/GS1-128, DataMatrix, EAN/UPC, Code39, ITF): más rápido y sin lecturas raras.
-///  · Lee solo dentro del recuadro (si hay varias etiquetas juntas, toma la del centro).
-///  · Vibración y sonido al leer; linterna.
+///  · Lee en toda la imagen y, si hay varias etiquetas juntas, toma la más cercana al centro
+///    (antes un código de barras largo que se salía un poco del recuadro se descartaba).
+///  · ITF y Code39 (los que más se leen mal) deben leerse igual dos veces seguidas.
+///  · En Chrome del celular usa además el lector nativo del teléfono (BarcodeDetector), mucho mejor para barras.
+///  · Línea roja guía para alinear códigos de barra; vibración y sonido al leer; linterna.
 class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
   static const _clavePrefZoom = 'escaner_zoom';
   static double? _zoomRecordado;
@@ -231,6 +234,7 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
     ],
   );
   bool _detectado = false;
+  String? _lecturaPrevia;
   double _zoom = 0;
   double _zoomInicioPellizco = 0;
   double _zoomInicial = 0;
@@ -268,6 +272,12 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
         try {
           await camara.mejorarCamara();
         } catch (_) {}
+        // Lector nativo del teléfono en paralelo al de la app (el primero que lea, gana)
+        if (camara.detectorNativo && mounted) {
+          camara.leerNativo('qr_code,code_128,data_matrix,ean_13,ean_8,upc_a,upc_e,code_39,itf').then((v) {
+            if (v != null && v.trim().isNotEmpty) _entregar(v);
+          });
+        }
       }
       if (_zoomInicial > 0 && mounted) await _ponerZoom(_zoomInicial, guardar: false);
     });
@@ -299,16 +309,41 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
 
   void _alDetectar(BarcodeCapture capture) {
     if (_detectado) return;
-    for (final barcode in capture.barcodes) {
-      final valor = barcode.rawValue;
-      if (valor != null && valor.trim().isNotEmpty) {
-        _detectado = true;
-        HapticFeedback.mediumImpact();
-        SystemSound.play(SystemSoundType.click);
-        Navigator.of(context).pop(valor.trim().toUpperCase());
-        break;
+    final candidatos = capture.barcodes.where((b) => (b.rawValue ?? '').trim().isNotEmpty).toList();
+    if (candidatos.isEmpty) return;
+    // Si hay varias etiquetas en la imagen, la más cercana al centro
+    var elegido = candidatos.first;
+    final s = capture.size;
+    if (candidatos.length > 1 && s.width > 0 && s.height > 0) {
+      var mejor = double.infinity;
+      for (final b in candidatos) {
+        if (b.corners.isEmpty) continue;
+        final cx = b.corners.fold<double>(0, (a, o) => a + o.dx) / b.corners.length;
+        final cy = b.corners.fold<double>(0, (a, o) => a + o.dy) / b.corners.length;
+        final d = (cx - s.width / 2) * (cx - s.width / 2) + (cy - s.height / 2) * (cy - s.height / 2);
+        if (d < mejor) {
+          mejor = d;
+          elegido = b;
+        }
       }
     }
+    // ITF y Code39 no traen dígito verificador obligatorio: se aceptan al leerse igual dos veces seguidas
+    final dudoso = elegido.format == BarcodeFormat.itf || elegido.format == BarcodeFormat.code39;
+    final clave = '${elegido.format.name}|${elegido.rawValue}';
+    if (dudoso && _lecturaPrevia != clave) {
+      _lecturaPrevia = clave;
+      return;
+    }
+    _entregar(elegido.rawValue!);
+  }
+
+  void _entregar(String valor) {
+    if (_detectado || !mounted) return;
+    _detectado = true;
+    camara.detenerNativo();
+    HapticFeedback.mediumImpact();
+    SystemSound.play(SystemSoundType.click);
+    Navigator.of(context).pop(valor.trim().toUpperCase());
   }
 
   bool _linternaWeb = false;
@@ -336,6 +371,7 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
   @override
   void dispose() {
     _controller.removeListener(_alCambiarCamara);
+    camara.detenerNativo();
     _controller.dispose();
     super.dispose();
   }
@@ -384,7 +420,6 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
                 onScaleEnd: (_) => _ponerZoom(_zoom),
                 child: MobileScanner(
                   controller: _controller,
-                  scanWindow: ventana,
                   onDetect: _alDetectar,
                   errorBuilder: (context, error, child) => Center(
                     child: Padding(
@@ -434,7 +469,7 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
             Positioned(
               top: ventana.bottom + 14, left: 24, right: 24,
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                const Text('Ponga la etiqueta dentro del recuadro.\nSi no enfoca, aléjese un poco y use el zoom.',
+                const Text('Ponga la etiqueta dentro del recuadro.\nCódigo de barras: la línea roja a lo largo de las barras.\nSi no enfoca, aléjese un poco y use el zoom.',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.35)),
                 if (_aviso != null)
@@ -516,6 +551,16 @@ class _MarcoEscaner extends CustomPainter {
       ..color = Colors.greenAccent.withAlpha(90)
       ..strokeWidth = 1.5
       ..style = PaintingStyle.stroke);
+    // Línea guía tipo láser para alinear códigos de barra
+    final y = ventana.center.dy;
+    canvas.drawLine(Offset(ventana.left + 14, y), Offset(ventana.right - 14, y), Paint()
+      ..color = Colors.redAccent.withAlpha(110)
+      ..strokeWidth = 6
+      ..strokeCap = StrokeCap.round);
+    canvas.drawLine(Offset(ventana.left + 14, y), Offset(ventana.right - 14, y), Paint()
+      ..color = Colors.redAccent
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round);
   }
 
   @override

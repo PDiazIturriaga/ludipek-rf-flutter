@@ -9,3 +9,9 @@ Future<void> zoomCamara(double fraccion) async =>
 
 Future<void> linternaCamara(bool prender) async =>
     throw UnsupportedError('solo navegador');
+
+bool get detectorNativo => false;
+
+Future<String?> leerNativo(String formatos) async => null;
+
+void detenerNativo() {}

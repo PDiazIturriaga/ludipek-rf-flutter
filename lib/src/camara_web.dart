@@ -14,13 +14,18 @@ const String _js = r'''
     root.querySelectorAll('*').forEach(function (e) { if (e.shadowRoot) videos(e.shadowRoot, out); });
     return out;
   }
-  function pista() {
+  function videoVivo() {
     var vs = videos(document, []).filter(function (v) {
       return v.srcObject && v.srcObject.getVideoTracks && v.srcObject.getVideoTracks().some(function (t) { return t.readyState === 'live'; });
     });
-    if (!vs.length) return null;
-    return vs[vs.length - 1].srcObject.getVideoTracks().filter(function (t) { return t.readyState === 'live'; })[0];
+    return vs.length ? vs[vs.length - 1] : null;
   }
+  function pista() {
+    var v = videoVivo();
+    if (!v) return null;
+    return v.srcObject.getVideoTracks().filter(function (t) { return t.readyState === 'live'; })[0];
+  }
+  var hayNativo = typeof window.BarcodeDetector !== 'undefined';
   function caps(t) { try { return t.getCapabilities ? t.getCapabilities() : {}; } catch (e) { return {}; } }
   window.__ldpCam = {
     mejorar: async function () {
@@ -29,11 +34,49 @@ const String _js = r'''
       if (c.focusMode && c.focusMode.indexOf('continuous') >= 0) adv.push({ focusMode: 'continuous' });
       try { if (adv.length) await t.applyConstraints({ advanced: adv }); } catch (e) {}
       // Más resolución: el lector lee etiquetas desde más lejos (donde el teléfono sí enfoca)
+      // Con el lector nativo del teléfono conviene 1080p (barras finas); con el de la app, 720p (más liviano)
       try {
-        if (c.width && c.width.max >= 1280) await t.applyConstraints({ width: { ideal: 1280 }, height: { ideal: 720 } });
+        if (hayNativo && c.width && c.width.max >= 1920) await t.applyConstraints({ width: { ideal: 1920 }, height: { ideal: 1080 } });
+        else if (c.width && c.width.max >= 1280) await t.applyConstraints({ width: { ideal: 1280 }, height: { ideal: 720 } });
       } catch (e) {}
       return 'ok';
     },
+    nativo: function () { return hayNativo; },
+    // Lector nativo del teléfono (Chrome Android): lee hasta encontrar un código o hasta detener()
+    leer: async function (formatos) {
+      if (!hayNativo) return '';
+      var sop = [];
+      try { sop = await window.BarcodeDetector.getSupportedFormats(); } catch (e) { return ''; }
+      var fs = String(formatos).split(',').filter(function (f) { return sop.indexOf(f) >= 0; });
+      if (!fs.length) return '';
+      var det;
+      try { det = new window.BarcodeDetector({ formats: fs }); } catch (e) { return ''; }
+      var yo = window.__ldpCam._gen = (window.__ldpCam._gen || 0) + 1;
+      var previo = null;
+      while (window.__ldpCam._gen === yo) {
+        var v = videoVivo();
+        if (v && v.readyState >= 2 && v.videoWidth) {
+          try {
+            var rs = await det.detect(v);
+            var cx = v.videoWidth / 2, cy = v.videoHeight / 2, mejor = null, dm = Infinity;
+            rs.forEach(function (r) {
+              if (!r.rawValue) return;
+              var b = r.boundingBox, dx = b.x + b.width / 2 - cx, dy = b.y + b.height / 2 - cy, d = dx * dx + dy * dy;
+              if (d < dm) { dm = d; mejor = r; }
+            });
+            if (mejor) {
+              var clave = mejor.format + '|' + mejor.rawValue;
+              var dudoso = mejor.format === 'itf' || mejor.format === 'code_39';
+              if (!dudoso || previo === clave) { window.__ldpCam._gen++; return mejor.rawValue; }
+              previo = clave;
+            }
+          } catch (e) {}
+        }
+        await new Promise(function (r) { setTimeout(r, 80); });
+      }
+      return '';
+    },
+    detener: function () { window.__ldpCam._gen = (window.__ldpCam._gen || 0) + 1; },
     zoom: async function (f) {
       var t = pista(); if (!t) throw new Error('la cámara todavía no está lista');
       var c = caps(t);
@@ -77,3 +120,29 @@ Future<void> mejorarCamara() => _llamar('mejorar');
 Future<void> zoomCamara(double fraccion) => _llamar('zoom', fraccion.toJS);
 
 Future<void> linternaCamara(bool prender) => _llamar('linterna', prender.toJS);
+
+/// true si el navegador trae el lector de códigos del teléfono (Chrome en Android).
+bool get detectorNativo {
+  try {
+    return _cam().callMethod<JSAny?>('nativo'.toJS).dartify() == true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Lee con el lector nativo hasta encontrar un código (null si se detuvo o no hay lector).
+Future<String?> leerNativo(String formatos) async {
+  try {
+    final p = _cam().callMethod<JSPromise<JSAny?>>('leer'.toJS, formatos.toJS);
+    final r = (await p.toDart).dartify();
+    return (r is String && r.isNotEmpty) ? r : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+void detenerNativo() {
+  try {
+    _cam().callMethod<JSAny?>('detener'.toJS);
+  } catch (_) {}
+}
