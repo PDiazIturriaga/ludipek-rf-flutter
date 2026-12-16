@@ -233,7 +233,9 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
       BarcodeFormat.itf,
     ],
   );
+  static const _formatosWeb = 'qr_code,code_128,data_matrix,ean_13,ean_8,upc_a,upc_e,code_39,itf';
   bool _detectado = false;
+  bool _leyendoFoto = false;
   String? _lecturaPrevia;
   double _zoom = 0;
   double _zoomInicioPellizco = 0;
@@ -274,7 +276,7 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
         } catch (_) {}
         // Lector nativo del teléfono en paralelo al de la app (el primero que lea, gana)
         if (camara.detectorNativo && mounted) {
-          camara.leerNativo('qr_code,code_128,data_matrix,ean_13,ean_8,upc_a,upc_e,code_39,itf').then((v) {
+          camara.leerNativo(_formatosWeb).then((v) {
             if (v != null && v.trim().isNotEmpty) _entregar(v);
           });
         }
@@ -344,6 +346,51 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
     HapticFeedback.mediumImpact();
     SystemSound.play(SystemSoundType.click);
     Navigator.of(context).pop(valor.trim().toUpperCase());
+  }
+
+  /// Foto con la cámara del propio teléfono (resolución completa y su enfoque): se lee el código en la foto.
+  /// Sirve para etiquetas difíciles que la vista en vivo no alcanza a leer.
+  Future<void> _leerConFotoDelTelefono() async {
+    if (_leyendoFoto || _detectado) return;
+    setState(() {
+      _leyendoFoto = true;
+      _aviso = null;
+    });
+    try {
+      try {
+        await _controller.stop();     // libera la cámara para la app de cámara del teléfono
+      } catch (_) {}
+      final foto = await ImagePicker().pickImage(source: ImageSource.camera, imageQuality: 95);
+      if (foto == null) {
+        _reanudarCamara();
+        return;
+      }
+      String? valor;
+      if (camara.esNavegador) {
+        valor = await camara.leerFoto(await foto.readAsBytes(), _formatosWeb);
+      } else {
+        final cap = await _controller.analyzeImage(foto.path);
+        final lista = (cap?.barcodes ?? const <Barcode>[]).where((b) => (b.rawValue ?? '').trim().isNotEmpty).toList();
+        if (lista.isNotEmpty) valor = lista.first.rawValue;
+      }
+      if (valor != null && valor.trim().isNotEmpty) {
+        _entregar(valor);
+        return;
+      }
+      if (mounted) setState(() => _aviso = 'No se encontró un código en la foto. Acérquese, que salga nítido y vuelva a intentar.');
+      _reanudarCamara();
+    } catch (e) {
+      if (mounted) setState(() => _aviso = 'No se pudo usar la cámara del teléfono: ${_textoError(e)}');
+      _reanudarCamara();
+    } finally {
+      if (mounted) setState(() => _leyendoFoto = false);
+    }
+  }
+
+  void _reanudarCamara() {
+    if (!mounted || _detectado) return;
+    _zoomInicialAplicado = false;      // al volver, se aplican de nuevo zoom, enfoque y lector nativo
+    _controller.start().catchError((_) {});
   }
 
   bool _linternaWeb = false;
@@ -489,6 +536,22 @@ class _DialogoEscanerVivoState extends State<_DialogoEscanerVivo> {
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
                   color: Colors.black.withAlpha(150),
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Colors.white54),
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                        ),
+                        onPressed: _leyendoFoto ? null : _leerConFotoDelTelefono,
+                        icon: _leyendoFoto
+                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                            : const Icon(Icons.photo_camera_rounded),
+                        label: const Text('USAR LA CÁMARA DEL TELÉFONO (FOTO)', style: TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                       _botonZoom('Normal', 0),
                       _botonZoom('Zoom ×2', 0.15),

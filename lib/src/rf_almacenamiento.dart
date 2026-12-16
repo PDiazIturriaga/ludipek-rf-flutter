@@ -4,6 +4,19 @@
 // Los datos (campos) de este módulo siguen declarados en main.dart.
 part of '../main.dart';
 
+/// Marca del SKU buscado en "mover a picking" (para la cantidad sugerida).
+String _fefoMarcaActual = '';
+
+/// GiGwi, Natura, VetPlus, Two Brothers y Trixie se bajan de a 1 caja (no el pallet completo).
+bool _marcaMueveDeAUna(String marca) {
+  final m = marca.toUpperCase();
+  return m.contains('GIGWI') || m.contains('NATURA') || m.contains('VETPLUS') || m.contains('VET PLUS') ||
+      m.contains('TWO BROTHERS') || m.contains('TRIXIE');
+}
+
+String _cajasSugeridasFefo(int cajasDisponibles) =>
+    _marcaMueveDeAUna(_fefoMarcaActual) ? '1' : (cajasDisponibles > 0 ? cajasDisponibles.toString() : '1');
+
 extension _RfAlmacenamiento on _TerminalRfScreenState {
   // ===================================================================
   // LÓGICA DE INVENTARIO CÍCLICO CON LIMPIEZA DE UBICACIÓN Y VENCIMIENTO CHILENO
@@ -1245,6 +1258,11 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
         skuBuscar = infoSku['sku'].toString().toUpperCase();
         _txtSkuPicking.text = skuBuscar;
       }
+      _fefoMarcaActual = '';
+      try {
+        final mrc = await supabase.from('maestra_sku').select('marca').eq('sku', skuBuscar).limit(1);
+        if (mrc.isNotEmpty) _fefoMarcaActual = (mrc.first['marca'] ?? '').toString();
+      } catch (_) {}
 
       final res = await supabase
           .from('bodega_inventario_ubicacion')
@@ -1322,7 +1340,7 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
       setState(() {
         _ubicacionesFefoPicking = disponibles;
         _stockFefoSeleccionado = sugerido;
-        _txtCajasMoverPicking.text = cajasDisp > 0 ? cajasDisp.toString() : '1';
+        _txtCajasMoverPicking.text = _cajasSugeridasFefo(cajasDisp);
         _txtUbiDestinoPicking.text = _destinoPickingPara(sugerido);
         final nAnt = disponibles.where((r) => r['_picking_anterior'] == true).length;
         _mensajeEstadoFefo = 'FEFO ($bodegaActiva): ${disponibles.length} ubicación(es) para bajar $skuBuscar'

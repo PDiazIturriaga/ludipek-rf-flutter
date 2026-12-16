@@ -751,7 +751,7 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
       final recuento = res['estado'] == 'RECONTEO';
       _notificar(
           recuento
-              ? '${res['conteo']} guardado. ${t['ubicacion']} será recontada por otro usuario.'
+              ? '${res['conteo']} guardado. El supervisor revisará ${t['ubicacion']}.'
               : '${res['conteo']} guardado: ${t['ubicacion']} lista.',
           color: const Color(0xFF047857));
       setState(() => _invgenTarea = null);
@@ -1004,16 +1004,26 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                   onSubmitted: (v) => _invgenDialogoCiego(codigo: v),
                 ),
                 const SizedBox(height: 8),
+                // Sin botón "Agregar": se escanea y se abre de una (también para un segundo SKU en la ubicación)
                 SizedBox(
                   width: double.infinity,
                   height: 46,
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF4338CA), foregroundColor: Colors.white),
-                    onPressed: () => _invgenDialogoCiego(),
-                    icon: const Icon(Icons.add_rounded),
-                    label: Text(esPicking ? 'AGREGAR PRODUCTO' : 'AGREGAR PALLET / PRODUCTO',
+                    onPressed: () async {
+                      _txtInvgenCodigo.clear();
+                      await _escanearParaCampo(_txtInvgenCodigo, esPicking ? 'Escanear producto' : 'Escanear LPN o producto');
+                      if (_txtInvgenCodigo.text.trim().isNotEmpty) await _invgenDialogoCiego(codigo: _txtInvgenCodigo.text);
+                    },
+                    icon: const Icon(Icons.qr_code_scanner_rounded),
+                    label: Text(esPicking ? 'ESCANEAR PRODUCTO' : 'ESCANEAR PALLET / PRODUCTO',
                         style: const TextStyle(fontWeight: FontWeight.bold)),
                   ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text('Sin código de barras: escriba el SKU arriba y presione Enter.',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                 ),
                 if (lineas.isEmpty)
                   Align(

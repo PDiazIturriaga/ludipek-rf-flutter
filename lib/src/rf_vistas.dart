@@ -29,6 +29,7 @@ extension _RfVistas on _TerminalRfScreenState {
         {'indice': 12, 'titulo': 'PICKING OT (TRASLADOS)', 'subtitulo': 'OT a Concepción: foto de la fecha y pallets LPN', 'icono': Icons.move_up_rounded, 'color': const Color(0xFF6D28D9), 'fondo': const Color(0xFFF5F3FF)},
       if (!_esBodegaConcepcion)
         {'indice': 20, 'titulo': 'REVISIÓN DE PALLETS OT', 'subtitulo': 'Antes de enviar: contar un pallet a ciegas y comparar lote y fecha', 'icono': Icons.playlist_add_check_rounded, 'color': const Color(0xFF0F766E), 'fondo': const Color(0xFFF0FDFA)},
+      {'indice': 21, 'titulo': 'ETIQUETAS LPN', 'subtitulo': '¿Pallet sin etiqueta? Escanee LPN o ubicación y reimprima (15x10 o A4)', 'icono': Icons.print_rounded, 'color': const Color(0xFF1D4ED8), 'fondo': const Color(0xFFEFF6FF)},
       {'indice': 13, 'titulo': 'CARGA DE CAMIÓN', 'subtitulo': 'Patente, OT/OV y pallets o bultos 1/10, 2/10...', 'icono': Icons.local_shipping_outlined, 'color': const Color(0xFF0E7490), 'fondo': const Color(0xFFECFEFF)},
       {'indice': 14, 'titulo': 'DESPACHO EXPORTACIÓN', 'subtitulo': 'Escanear LPN (ej. Perú): cajas, displays, lote y fecha', 'icono': Icons.flight_takeoff_rounded, 'color': const Color(0xFFBE185D), 'fondo': const Color(0xFFFDF2F8)},
       {'indice': 8, 'titulo': 'AUDITORÍA PACKING Y LPN', 'subtitulo': 'Revisar Unidades/Lote/Venc y consolidar dentro de un LPN', 'icono': Icons.inventory_rounded, 'color': const Color(0xFF0F766E), 'fondo': const Color(0xFFF0FDFA)},
@@ -1147,7 +1148,7 @@ extension _RfVistas on _TerminalRfScreenState {
                       setState(() {
                         _stockFefoSeleccionado = item;
                         final cDisp = (item['cajas'] as num?)?.toInt() ?? 1;
-                        _txtCajasMoverPicking.text = cDisp > 0 ? cDisp.toString() : '1';
+                        _txtCajasMoverPicking.text = _cajasSugeridasFefo(cDisp);
                         _txtUbiDestinoPicking.text = _destinoPickingPara(item);
                       });
                     },

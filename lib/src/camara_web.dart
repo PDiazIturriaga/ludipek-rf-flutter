@@ -2,6 +2,7 @@
 // mobile_scanner no implementa zoom ni linterna en web; aquí se aplican directo a la cámara del navegador
 // (MediaStreamTrack.applyConstraints). Si el teléfono/navegador no lo permite, se informa el motivo.
 import 'dart:js_interop';
+import 'dart:typed_data';
 import 'dart:js_interop_unsafe';
 
 bool get esNavegador => true;
@@ -77,6 +78,40 @@ const String _js = r'''
       return '';
     },
     detener: function () { window.__ldpCam._gen = (window.__ldpCam._gen || 0) + 1; },
+    // Foto tomada con la cámara del teléfono: lector nativo (Chrome Android) y, si no, ZXing
+    leerFoto: async function (u8, formatos) {
+      var blob = new Blob([u8]);
+      if (hayNativo) {
+        try {
+          var sop = await window.BarcodeDetector.getSupportedFormats();
+          var fs = String(formatos).split(',').filter(function (f) { return sop.indexOf(f) >= 0; });
+          var det = fs.length ? new window.BarcodeDetector({ formats: fs }) : new window.BarcodeDetector();
+          var bmp = await createImageBitmap(blob);
+          var rs = await det.detect(bmp);
+          var cx = bmp.width / 2, cy = bmp.height / 2, mejor = null, dm = Infinity;
+          rs.forEach(function (r) {
+            if (!r.rawValue) return;
+            var b = r.boundingBox, dx = b.x + b.width / 2 - cx, dy = b.y + b.height / 2 - cy, d = dx * dx + dy * dy;
+            if (d < dm) { dm = d; mejor = r; }
+          });
+          if (mejor) return mejor.rawValue;
+        } catch (e) {}
+      }
+      if (window.ZXing && window.ZXing.BrowserMultiFormatReader) {
+        var url = URL.createObjectURL(blob);
+        try {
+          var hints = new Map();
+          if (window.ZXing.DecodeHintType) hints.set(window.ZXing.DecodeHintType.TRY_HARDER, true);
+          var lector = new window.ZXing.BrowserMultiFormatReader(hints);
+          var res = await lector.decodeFromImageUrl(url);
+          if (res && res.getText) return res.getText();
+        } catch (e) {
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      }
+      return '';
+    },
     zoom: async function (f) {
       var t = pista(); if (!t) throw new Error('la cámara todavía no está lista');
       var c = caps(t);
@@ -145,4 +180,15 @@ void detenerNativo() {
   try {
     _cam().callMethod<JSAny?>('detener'.toJS);
   } catch (_) {}
+}
+
+/// Lee el código de una foto (bytes JPG/PNG). null si no encontró ninguno.
+Future<String?> leerFoto(Uint8List bytes, String formatos) async {
+  try {
+    final p = _cam().callMethod<JSPromise<JSAny?>>('leerFoto'.toJS, bytes.toJS, formatos.toJS);
+    final r = (await p.toDart).dartify();
+    return (r is String && r.isNotEmpty) ? r : null;
+  } catch (_) {
+    return null;
+  }
 }

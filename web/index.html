@@ -38,5 +38,21 @@
   
   <!-- Inicializador oficial de Flutter Web -->
   <script src="flutter_bootstrap.js" async></script>
+
+  <!-- Teclado del celular: al cerrarse, Chrome a veces no avisa el nuevo alto y la app queda en blanco abajo
+       (o "pegada"). Se avisa el cambio de tamaño a la app cuando el teclado se abre o se cierra. -->
+  <script>
+    (function () {
+      var ultimo = 0;
+      function avisar() { try { window.dispatchEvent(new Event('resize')); } catch (e) {} }
+      function revisar() {
+        var h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+        if (Math.abs(h - ultimo) > 1) { ultimo = h; avisar(); setTimeout(avisar, 250); }
+      }
+      if (window.visualViewport) window.visualViewport.addEventListener('resize', function () { setTimeout(revisar, 120); });
+      document.addEventListener('focusout', function () { setTimeout(avisar, 300); setTimeout(avisar, 800); }, true);
+      window.addEventListener('orientationchange', function () { setTimeout(avisar, 400); });
+    })();
+  </script>
 </body>
 </html>
