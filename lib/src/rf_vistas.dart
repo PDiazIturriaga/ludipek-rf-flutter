@@ -448,6 +448,13 @@ extension _RfVistas on _TerminalRfScreenState {
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 86),
       children: [
+        // Descarga de camión (script 119): antes de elegir la OC
+        if (_pasoRecepcion == 1)
+          _DescargaCamion(
+            notificar: _notificar,
+            mensajeError: _mensajeError,
+            usarContenedor: (c) => setState(() => _txtContenedorManual.text = c),
+          ),
         _indicadorPasosRecepcion(),
         if (_pasoRecepcion > 1) _resumenRecepcionActual(),
         pantalla,
