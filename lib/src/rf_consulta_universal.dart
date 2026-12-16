@@ -50,9 +50,10 @@ extension _RfConsultaUniversal on _TerminalRfScreenState {
         .toUpperCase();
     final rolUsuario = (usuarioActivo?['rol'] ?? 'OPERADOR').toString().toUpperCase();
     final bodegaUsuarioDb = (usuarioActivo?['bodega'] ?? 'Bodega Santiago').toString().toUpperCase();
-    final bool puedeCambiarBodega = rolUsuario.contains('ADMIN') ||
-        bodegaUsuarioDb.contains('AMBAS') ||
-        bodegaUsuarioDb.contains('TODAS');
+    // Un usuario de Perú (Céntrica, Trujillo o el inventario Perú) opera solo su bodega, aunque sea ADMIN
+    final bool esUsuarioDePeru = bodegaUsuarioDb.replaceAll('Ú', 'U').startsWith('BODEGA PERU');
+    final bool puedeCambiarBodega = !esUsuarioDePeru &&
+        (rolUsuario.contains('ADMIN') || bodegaUsuarioDb.contains('AMBAS') || bodegaUsuarioDb.contains('TODAS'));
 
     return Drawer(
       child: ListView(

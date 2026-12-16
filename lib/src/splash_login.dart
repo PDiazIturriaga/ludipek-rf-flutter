@@ -247,13 +247,15 @@ class _LoginScreenLudipekState extends State<LoginScreenLudipek> {
       final rolUsr = (usr['rol'] ?? 'OPERADOR').toString().trim().toUpperCase();
       final bodegaAsignada = (usr['bodega'] ?? 'Bodega Santiago').toString().trim();
       final esUsuarioPeru = esBodegaPeru(bodegaAsignada);
-      final tieneAccesoGlobal = !esUsuarioPeru &&
+      // Céntrica y Trujillo (bodegas Perú del WMS): solo su bodega, aunque el rol sea ADMIN
+      final esUsuarioPeruWms = !esUsuarioPeru && bodegaAsignada.toUpperCase().replaceAll('Ú', 'U').startsWith('BODEGA PERU');
+      final tieneAccesoGlobal = !esUsuarioPeru && !esUsuarioPeruWms &&
           (rolUsr.contains('ADMIN') ||
               bodegaAsignada.toUpperCase().contains('AMBAS') ||
               bodegaAsignada.toUpperCase().contains('TODAS'));
 
       // BLOQUEO ESTRICTO: Si es de Santiago y eligió Concepción (o viceversa), no lo deja entrar
-      if (!esUsuarioPeru && !tieneAccesoGlobal && bodegaAsignada.toUpperCase() != _bodegaSeleccionada.toUpperCase()) {
+      if (!esUsuarioPeru && !esUsuarioPeruWms && !tieneAccesoGlobal && bodegaAsignada.toUpperCase() != _bodegaSeleccionada.toUpperCase()) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
