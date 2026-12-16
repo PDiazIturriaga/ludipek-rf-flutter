@@ -521,6 +521,11 @@ class _MaestraMovilState extends State<_MaestraMovil> {
             ]),
           ]),
         ),
+        // Pendientes de revisión de la maestra (script 118): códigos por escanear y pesos por revisar
+        if (_skuCargado == null) ...[
+          const SizedBox(height: 10),
+          _RevisionMaestra(notificar: widget.notificar, mensajeError: widget.mensajeError, abrirSku: _buscar),
+        ],
         if (_skuCargado == null) ...[
           const SizedBox(height: 10),
           _TarjetaMovil(
