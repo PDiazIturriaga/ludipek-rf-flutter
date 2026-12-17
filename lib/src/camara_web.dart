@@ -78,38 +78,78 @@ const String _js = r'''
       return '';
     },
     detener: function () { window.__ldpCam._gen = (window.__ldpCam._gen || 0) + 1; },
-    // Foto tomada con la cámara del teléfono: lector nativo (Chrome Android) y, si no, ZXing
+    // Foto tomada con la cámara del teléfono. Una foto trae 8–12 MP, el código ocupa una parte chica y a veces
+    // viene girada: se prueba a varios tamaños, girada 90° y recortando el centro, con el lector nativo
+    // (Chrome Android) y con ZXing. Devuelve el primer código que encuentre.
     leerFoto: async function (u8, formatos) {
-      var blob = new Blob([u8]);
+      var blob = new Blob([u8], { type: 'image/jpeg' });
+      var bmp;
+      try { bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' }); }
+      catch (e) { try { bmp = await createImageBitmap(blob); } catch (e2) { return ''; } }
+      var det = null;
       if (hayNativo) {
         try {
           var sop = await window.BarcodeDetector.getSupportedFormats();
           var fs = String(formatos).split(',').filter(function (f) { return sop.indexOf(f) >= 0; });
-          var det = fs.length ? new window.BarcodeDetector({ formats: fs }) : new window.BarcodeDetector();
-          var bmp = await createImageBitmap(blob);
-          var rs = await det.detect(bmp);
-          var cx = bmp.width / 2, cy = bmp.height / 2, mejor = null, dm = Infinity;
-          rs.forEach(function (r) {
-            if (!r.rawValue) return;
-            var b = r.boundingBox, dx = b.x + b.width / 2 - cx, dy = b.y + b.height / 2 - cy, d = dx * dx + dy * dy;
-            if (d < dm) { dm = d; mejor = r; }
-          });
-          if (mejor) return mejor.rawValue;
-        } catch (e) {}
+          det = fs.length ? new window.BarcodeDetector({ formats: fs }) : new window.BarcodeDetector();
+        } catch (e) { det = null; }
       }
-      if (window.ZXing && window.ZXing.BrowserMultiFormatReader) {
-        var url = URL.createObjectURL(blob);
+      var Z = window.ZXing, zLector = null, zHints = null;
+      if (Z && Z.MultiFormatReader && Z.HTMLCanvasElementLuminanceSource) {
         try {
-          var hints = new Map();
-          if (window.ZXing.DecodeHintType) hints.set(window.ZXing.DecodeHintType.TRY_HARDER, true);
-          var lector = new window.ZXing.BrowserMultiFormatReader(hints);
-          var res = await lector.decodeFromImageUrl(url);
-          if (res && res.getText) return res.getText();
-        } catch (e) {
-        } finally {
-          URL.revokeObjectURL(url);
-        }
+          zHints = new Map();
+          if (Z.DecodeHintType) zHints.set(Z.DecodeHintType.TRY_HARDER, true);
+          zLector = new Z.MultiFormatReader();
+          zLector.setHints(zHints);
+        } catch (e) { zLector = null; }
       }
+      // lienzo con la foto escalada (lado mayor = lado), opcionalmente girada y/o recortada al centro
+      function lienzo(lado, girar, recorte) {
+        var sw = bmp.width, sh = bmp.height, sx = 0, sy = 0;
+        if (recorte) { sx = sw * (1 - recorte) / 2; sy = sh * (1 - recorte) / 2; sw = sw * recorte; sh = sh * recorte; }
+        var k = Math.min(1, lado / Math.max(sw, sh));
+        var w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
+        var cv = document.createElement('canvas');
+        cv.width = girar ? h : w; cv.height = girar ? w : h;
+        var cx = cv.getContext('2d', { willReadFrequently: true });
+        if (girar) { cx.translate(h, 0); cx.rotate(Math.PI / 2); }
+        cx.drawImage(bmp, sx, sy, sw, sh, 0, 0, w, h);
+        return cv;
+      }
+      async function probar(cv) {
+        if (det) {
+          try {
+            var rs = await det.detect(cv);
+            var cxm = cv.width / 2, cym = cv.height / 2, mejor = null, dm = Infinity;
+            rs.forEach(function (r) {
+              if (!r.rawValue) return;
+              var b = r.boundingBox, dx = b.x + b.width / 2 - cxm, dy = b.y + b.height / 2 - cym, d = dx * dx + dy * dy;
+              if (d < dm) { dm = d; mejor = r; }
+            });
+            if (mejor) return mejor.rawValue;
+          } catch (e) {}
+        }
+        if (zLector) {
+          var bins = [Z.HybridBinarizer, Z.GlobalHistogramBinarizer].filter(Boolean);
+          for (var i = 0; i < bins.length; i++) {
+            try {
+              var fuente = new Z.HTMLCanvasElementLuminanceSource(cv);
+              var res = zLector.decode(new Z.BinaryBitmap(new bins[i](fuente)), zHints);
+              if (res && res.getText && res.getText()) return res.getText();
+            } catch (e) {} finally { try { zLector.reset(); } catch (e) {} }
+          }
+        }
+        return '';
+      }
+      var intentos = [
+        [1600, false, 0], [2400, false, 0], [1000, false, 0], [1600, false, 0.55], [1200, false, 0.35],
+        [1600, true, 0], [1000, true, 0], [1600, true, 0.55], [700, false, 0]];
+      for (var j = 0; j < intentos.length; j++) {
+        var it = intentos[j];
+        var v = await probar(lienzo(it[0], it[1], it[2]));
+        if (v) { try { bmp.close(); } catch (e) {} return v; }
+      }
+      try { bmp.close(); } catch (e) {}
       return '';
     },
     zoom: async function (f) {

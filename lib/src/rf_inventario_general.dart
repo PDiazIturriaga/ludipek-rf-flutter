@@ -458,6 +458,13 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
     final txtCajas = TextEditingController();
     final txtDisp = TextEditingController();
     final txtUn = TextEditingController();
+    final focoSku = FocusNode();
+    final focoLote = FocusNode();
+    final focoCant = FocusNode();
+    void Function()? alSalirDelSku;
+    focoSku.addListener(() {
+      if (!focoSku.hasFocus) alSalirDelSku?.call();
+    });
     String? skuOk;
     String? descr;
     int caja = 1, display = 0;
@@ -483,18 +490,32 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
       }
     }
     if (!mounted) return;
-    final linea = await showDialog<Map<String, dynamic>>(
-      context: context,
-      barrierDismissible: false,
+
+    /// Fecha DD/MM/AAAA válida (vacía también vale: sin vencimiento).
+    bool fechaValida(String v) {
+      final s = v.trim();
+      if (s.isEmpty) return true;
+      final p = s.split('/');
+      if (p.length != 3) return false;
+      final d = int.tryParse(p[0]), m = int.tryParse(p[1]), a = int.tryParse(p[2]);
+      if (d == null || m == null || a == null || a < 2000 || a > 2100 || m < 1 || m > 12 || d < 1) return false;
+      return d <= DateTime(a, m + 1, 0).day;
+    }
+
+    const azul = Color(0xFF1D4ED8);
+    final linea = await Navigator.of(context).push<Map<String, dynamic>>(MaterialPageRoute(
+      fullscreenDialog: true,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
         Future<void> resolver(String raw) async {
           final v = raw.trim().toUpperCase();
-          if (v.isEmpty) return;
+          if (v.isEmpty || v == skuOk || buscando || !ctx.mounted) return;
           setD(() { buscando = true; aviso = ''; });
           final r = await _resolverSkuDesdeCodigoOGtin(v);
+          if (!ctx.mounted) return;
           if (r['encontrado'] == true) {
             final sku = r['sku'].toString();
             final emp = await _invgenEmpaque(sku);
+            if (!ctx.mounted) return;
             setD(() {
               skuOk = sku;
               txtSku.text = sku;
@@ -503,6 +524,7 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
               display = emp['display']!;
               buscando = false;
             });
+            focoLote.requestFocus();
           } else {
             setD(() {
               skuOk = null;
@@ -515,172 +537,295 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
           }
         }
 
+        // Si escribe el SKU y pasa a otro campo sin presionar Enter, se busca igual
+        alSalirDelSku = () {
+          if (ctx.mounted && skuOk == null && txtSku.text.trim().isNotEmpty) resolver(txtSku.text);
+        };
+
         final nCajas = caja > 1 ? (int.tryParse(txtCajas.text.trim()) ?? 0) : 0;
         final nDisp = display > 0 ? (int.tryParse(txtDisp.text.trim()) ?? 0) : 0;
         final nUn = int.tryParse(txtUn.text.trim()) ?? 0;
         final total = nCajas * caja + nDisp * display + nUn;
-        return AlertDialog(
-          title: Text('Agregar en ${t['ubicacion']}', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
-          content: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              TextField(
-                controller: txtLpn,
-                textCapitalization: TextCapitalization.characters,
-                inputFormatters: [UpperCaseTextFormatter()],
-                decoration: InputDecoration(
-                  labelText: esPicking ? 'LPN (si tiene)' : 'LPN del pallet (vacío = sin etiqueta)',
-                  isDense: true,
-                  prefixIcon: const Icon(Icons.qr_code_2_rounded),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.camera_alt_outlined),
-                    onPressed: () async {
-                      await _escanearParaCampo(txtLpn, 'Escanear LPN');
-                      setD(() {});
-                    },
-                  ),
+        final vencMal = !fechaValida(txtVenc.text);
+
+        InputDecoration deco(String label, {String? hint, Widget? prefix, Widget? suffix, String? error}) => InputDecoration(
+              labelText: label,
+              hintText: hint,
+              errorText: error,
+              prefixIcon: prefix,
+              suffixIcon: suffix,
+              filled: true,
+              fillColor: Colors.white,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            );
+
+        Widget titulo(String texto) => Padding(
+              padding: const EdgeInsets.only(top: 18, bottom: 8),
+              child: Text(texto, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF64748B), letterSpacing: .6)),
+            );
+
+        // Fila de cantidad: etiqueta a la izquierda, [−] número [+] a la derecha (se usa con una mano)
+        Widget filaCantidad(String etiqueta, String detalle, TextEditingController c, {FocusNode? foco, bool ultimo = false}) {
+          void sumar(int d) {
+            final n = (int.tryParse(c.text.trim()) ?? 0) + d;
+            setD(() => c.text = n <= 0 ? '' : '$n');
+          }
+
+          return Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFE2E8F0))),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(etiqueta, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                  Text(detalle, style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+                ]),
+              ),
+              IconButton.filledTonal(onPressed: () => sumar(-1), icon: const Icon(Icons.remove_rounded)),
+              SizedBox(
+                width: 72,
+                child: TextField(
+                  controller: c,
+                  focusNode: foco,
+                  keyboardType: TextInputType.number,
+                  textInputAction: ultimo ? TextInputAction.done : TextInputAction.next,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+                  decoration: const InputDecoration(hintText: '0', isDense: true, border: InputBorder.none),
+                  onChanged: (_) => setD(() {}),
                 ),
               ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: txtSku,
-                textCapitalization: TextCapitalization.characters,
-                inputFormatters: [UpperCaseTextFormatter()],
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  labelText: 'SKU o código de barras *',
-                  helperText: 'Escriba y presione Enter, o use la cámara',
-                  isDense: true,
-                  prefixIcon: const Icon(Icons.qr_code_scanner_rounded),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.camera_alt_outlined),
-                    onPressed: () async {
-                      await _escanearParaCampo(txtSku, 'Escanear producto');
-                      await resolver(txtSku.text);
-                    },
-                  ),
+              IconButton.filledTonal(onPressed: () => sumar(1), icon: const Icon(Icons.add_rounded)),
+            ]),
+          );
+        }
+
+        void agregar() {
+          if (buscando) return;
+          if (skuOk == null) {
+            if (txtSku.text.trim().isNotEmpty) {
+              resolver(txtSku.text);
+            } else {
+              setD(() => aviso = 'Escanee o escriba el producto.');
+            }
+            return;
+          }
+          if (vencMal) {
+            _notificar('Revise el vencimiento: debe ser una fecha DD/MM/AAAA válida.', color: Colors.orange);
+            return;
+          }
+          if (total <= 0) {
+            _notificar('Ingrese la cantidad.', color: Colors.orange);
+            return;
+          }
+          final lpn = txtLpn.text.trim().toUpperCase();
+          if (lpn.isNotEmpty && _invgenLineas.any((l) => (l['lpn'] ?? '') == lpn)) {
+            _notificar('$lpn ya está en este conteo.', color: Colors.orange);
+            return;
+          }
+          final partes = <String>[
+            if (nCajas > 0) '$nCajas cj',
+            if (nDisp > 0) '$nDisp display',
+            if (nUn > 0) '$nUn UN',
+          ];
+          Navigator.pop(ctx, {
+            'lpn': lpn.isEmpty ? null : lpn,
+            'sku': skuOk,
+            'descripcion': descr,
+            'lote': txtLote.text.trim().isEmpty ? 'S/L' : txtLote.text.trim().toUpperCase(),
+            'vencimiento': txtVenc.text.trim(),
+            'cajas': nCajas,
+            'sueltas': nDisp * display + nUn,   // el servidor suma cajas × caja + sueltas
+            'unidades': total,
+            'detalle_cant': '${partes.join(' + ')} = $total UN',
+            'motivo': null,
+          });
+        }
+
+        return Scaffold(
+          backgroundColor: const Color(0xFFF1F5F9),
+          resizeToAvoidBottomInset: true,
+          appBar: AppBar(
+            backgroundColor: const Color(0xFF0F172A),
+            foregroundColor: Colors.white,
+            leading: IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(ctx)),
+            titleSpacing: 0,
+            title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Contar en ${t['ubicacion']}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+              Text('${t['conteo'] ?? ''} · ${esPicking ? 'Picking' : 'Pallet'} · conteo ciego',
+                  style: const TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8))),
+            ]),
+          ),
+          body: SafeArea(
+            bottom: false,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              children: [
+                titulo('1 · PRODUCTO'),
+                TextField(
+                  controller: txtSku,
+                  focusNode: focoSku,
+                  autofocus: skuOk == null && c0.isEmpty,
+                  textCapitalization: TextCapitalization.characters,
+                  inputFormatters: [UpperCaseTextFormatter()],
+                  textInputAction: TextInputAction.search,
+                  decoration: deco('SKU o código de barras *',
+                      prefix: const Icon(Icons.qr_code_scanner_rounded),
+                      suffix: IconButton(
+                        tooltip: 'Escanear',
+                        icon: const Icon(Icons.camera_alt_outlined, color: azul),
+                        onPressed: () async {
+                          await _escanearParaCampo(txtSku, 'Escanear producto');
+                          await resolver(txtSku.text);
+                        },
+                      )),
+                  onChanged: (v) {
+                    if (skuOk != null && v.trim().toUpperCase() != skuOk) {
+                      setD(() {
+                        skuOk = null;
+                        descr = null;
+                      });
+                    }
+                  },
+                  onSubmitted: resolver,
                 ),
-                onChanged: (v) {
-                  if (skuOk != null && v.trim().toUpperCase() != skuOk) setD(() => skuOk = null);
-                },
-                onSubmitted: resolver,
-              ),
-              if (buscando) const Padding(padding: EdgeInsets.only(top: 6), child: LinearProgressIndicator()),
-              if (skuOk != null)
-                Container(
-                  width: double.infinity,
-                  margin: const EdgeInsets.only(top: 6),
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: const Color(0xFF6EE7B7))),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('$skuOk · ${descr ?? ''}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
-                    Text(caja > 1
-                            ? 'Caja = $caja UN${display > 0 ? ' · Display = $display UN' : ''}'
-                            : (display > 0 ? 'Display = $display UN' : 'Se cuenta por unidades'),
-                        style: const TextStyle(fontSize: 11, color: Color(0xFF047857))),
+                if (buscando) const Padding(padding: EdgeInsets.only(top: 6), child: LinearProgressIndicator()),
+                if (aviso.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(aviso, style: const TextStyle(fontSize: 12, color: Color(0xFFB91C1C), fontWeight: FontWeight.bold)),
+                  ),
+                if (skuOk != null)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(top: 8),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFF6EE7B7))),
+                    child: Row(children: [
+                      const Icon(Icons.check_circle_rounded, color: Color(0xFF047857)),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('$skuOk', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900)),
+                          Text(descr ?? '', style: const TextStyle(fontSize: 12)),
+                          const SizedBox(height: 2),
+                          Text(caja > 1
+                                  ? 'Caja = $caja UN${display > 0 ? ' · Display = $display UN' : ''}'
+                                  : (display > 0 ? 'Display = $display UN' : 'Se cuenta por unidades'),
+                              style: const TextStyle(fontSize: 12, color: Color(0xFF047857), fontWeight: FontWeight.w700)),
+                        ]),
+                      ),
+                    ]),
+                  ),
+                titulo('2 · LOTE Y VENCIMIENTO'),
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(
+                    child: TextField(
+                      controller: txtLote,
+                      focusNode: focoLote,
+                      textCapitalization: TextCapitalization.characters,
+                      inputFormatters: [UpperCaseTextFormatter()],
+                      textInputAction: TextInputAction.next,
+                      decoration: deco('Lote', hint: 'Vacío = S/L'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: txtVenc,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FechaInputFormatter()],
+                      textInputAction: TextInputAction.next,
+                      decoration: deco('Vencimiento', hint: 'DD/MM/AAAA', error: vencMal ? 'Fecha no válida' : null),
+                      onChanged: (_) => setD(() {}),
+                      onSubmitted: (_) => focoCant.requestFocus(),
+                    ),
+                  ),
+                ]),
+                titulo('3 · CANTIDAD'),
+                if (skuOk == null)
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFE2E8F0))),
+                    child: const Row(children: [
+                      Icon(Icons.info_outline_rounded, color: Color(0xFF64748B)),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text('Primero indique el producto: así aparece cómo se cuenta (cajas, display o unidades).',
+                            style: TextStyle(fontSize: 12.5, color: Color(0xFF475569))),
+                      ),
+                    ]),
+                  )
+                else ...[
+                  if (caja > 1) filaCantidad('Cajas', '× $caja UN', txtCajas, foco: focoCant),
+                  if (display > 0)
+                    filaCantidad('Display', '× $display UN', txtDisp, foco: caja > 1 ? null : focoCant),
+                  filaCantidad(caja > 1 || display > 0 ? 'Unidades sueltas' : 'Unidades', '× 1 UN', txtUn,
+                      foco: caja > 1 || display > 0 ? null : focoCant, ultimo: true),
+                ],
+                titulo('LPN (OPCIONAL)'),
+                TextField(
+                  controller: txtLpn,
+                  textCapitalization: TextCapitalization.characters,
+                  inputFormatters: [UpperCaseTextFormatter()],
+                  decoration: deco(esPicking ? 'LPN (si tiene)' : 'LPN del pallet (vacío = sin etiqueta)',
+                      prefix: const Icon(Icons.qr_code_2_rounded),
+                      suffix: IconButton(
+                        tooltip: 'Escanear',
+                        icon: const Icon(Icons.camera_alt_outlined, color: azul),
+                        onPressed: () async {
+                          await _escanearParaCampo(txtLpn, 'Escanear LPN');
+                          setD(() {});
+                        },
+                      )),
+                ),
+              ],
+            ),
+          ),
+          // Barra fija abajo: queda sobre el teclado y siempre muestra el total
+          bottomNavigationBar: SafeArea(
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+              decoration: const BoxDecoration(color: Colors.white,
+                  border: Border(top: BorderSide(color: Color(0xFFE2E8F0)))),
+              child: Row(children: [
+                Expanded(
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('TOTAL', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
+                    Text('$total UN', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: azul)),
                   ]),
                 ),
-              if (aviso.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(aviso, style: const TextStyle(fontSize: 11.5, color: Color(0xFFB91C1C), fontWeight: FontWeight.bold)),
-                ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: txtLote,
-                textCapitalization: TextCapitalization.characters,
-                inputFormatters: [UpperCaseTextFormatter()],
-                decoration: const InputDecoration(labelText: 'Lote (vacío = S/L)', isDense: true),
-              ),
-              TextField(
-                controller: txtVenc,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FechaInputFormatter()],
-                decoration: const InputDecoration(labelText: 'Vencimiento (DD/MM/AAAA)', hintText: 'DD/MM/AAAA', isDense: true),
-              ),
-              const SizedBox(height: 8),
-              Row(children: [
-                if (caja > 1) ...[
-                  Expanded(
-                    child: TextField(
-                      controller: txtCajas,
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(labelText: 'Cajas (de $caja)', isDense: true),
-                      onChanged: (_) => setD(() {}),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                if (display > 0) ...[
-                  Expanded(
-                    child: TextField(
-                      controller: txtDisp,
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(labelText: 'Display (de $display)', isDense: true),
-                      onChanged: (_) => setD(() {}),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: TextField(
-                    controller: txtUn,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(labelText: caja > 1 || display > 0 ? 'Unidades sueltas' : 'Unidades', isDense: true),
-                    onChanged: (_) => setD(() {}),
+                SizedBox(
+                  height: 50,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: azul, foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        padding: const EdgeInsets.symmetric(horizontal: 22)),
+                    onPressed: buscando ? null : agregar,
+                    icon: const Icon(Icons.add_task_rounded),
+                    label: const Text('AGREGAR', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
                   ),
                 ),
               ]),
-              const SizedBox(height: 6),
-              Text('Total: $total UN', style: const TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF1D4ED8))),
-            ]),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCELAR')),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D4ED8), foregroundColor: Colors.white),
-              onPressed: buscando
-                  ? null
-                  : () async {
-                      if (skuOk == null) {
-                        if (txtSku.text.trim().isNotEmpty) await resolver(txtSku.text);
-                        if (skuOk == null) _notificar('Indique un SKU que exista en la maestra.', color: Colors.orange);
-                        return;   // si se completó el producto, revise el empaque y la cantidad antes de agregar
-                      }
-                      if (total <= 0) {
-                        _notificar('Ingrese la cantidad.', color: Colors.orange);
-                        return;
-                      }
-                      final lpn = txtLpn.text.trim().toUpperCase();
-                      if (lpn.isNotEmpty && _invgenLineas.any((l) => (l['lpn'] ?? '') == lpn)) {
-                        _notificar('$lpn ya está en este conteo.', color: Colors.orange);
-                        return;
-                      }
-                      final partes = <String>[
-                        if (nCajas > 0) '$nCajas cj',
-                        if (nDisp > 0) '$nDisp display',
-                        if (nUn > 0) '$nUn UN',
-                      ];
-                      if (!ctx.mounted) return;
-                      Navigator.pop(ctx, {
-                        'lpn': lpn.isEmpty ? null : lpn,
-                        'sku': skuOk,
-                        'descripcion': descr,
-                        'lote': txtLote.text.trim().isEmpty ? 'S/L' : txtLote.text.trim().toUpperCase(),
-                        'vencimiento': txtVenc.text.trim(),
-                        'cajas': nCajas,
-                        'sueltas': nDisp * display + nUn,   // el servidor suma cajas × caja + sueltas
-                        'unidades': total,
-                        'detalle_cant': '${partes.join(' + ')} = $total UN',
-                        'motivo': null,
-                      });
-                    },
-              child: const Text('AGREGAR'),
             ),
-          ],
+          ),
         );
       }),
-    );
+    ));
+    alSalirDelSku = null;
+    // Los FocusNode se liberan al cerrar la pantalla (después de la animación de salida)
+    Future.delayed(const Duration(seconds: 1), () {
+      focoSku.dispose();
+      focoLote.dispose();
+      focoCant.dispose();
+    });
     if (linea != null && mounted) {
       setState(() {
         _invgenOcupada = true;
