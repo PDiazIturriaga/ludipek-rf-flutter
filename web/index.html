@@ -36,6 +36,25 @@
   <!-- Motor ZXing obligatorio para que mobile_scanner lea códigos 1D/EAN/GS1 en Flutter Web -->
   <script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js" type="application/javascript"></script>
   
+  <!-- "Atrás" del teléfono (Chrome / app instalada): sin esto el navegador sale de la página y la app se reinicia.
+       Se deja siempre una entrada de historial propia; al volver, la app decide (un paso atrás, menú o salir). -->
+  <script>
+    (function () {
+      function armar() { try { history.pushState({ ldpAtras: true }, '', location.href); } catch (e) {} }
+      window.__ldpSalir = function () {
+        window.__ldpSalirOk = true;
+        try { history.go(-(Math.max(history.length - 1, 1))); } catch (e) {}
+      };
+      window.addEventListener('popstate', function (ev) {
+        if (window.__ldpSalirOk) return;
+        ev.stopImmediatePropagation();
+        armar();
+        try { if (typeof window.__ldpAtras === 'function') window.__ldpAtras(); } catch (e) {}
+      }, true);
+      armar();
+    })();
+  </script>
+
   <!-- Inicializador oficial de Flutter Web -->
   <script src="flutter_bootstrap.js" async></script>
 

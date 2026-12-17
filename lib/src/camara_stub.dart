@@ -19,3 +19,7 @@ Future<String?> leerNativo(String formatos) async => null;
 void detenerNativo() {}
 
 Future<String?> leerFoto(Uint8List bytes, String formatos) async => null;
+
+void interceptarAtras(Future<void> Function()? alVolver) {}
+
+void salirDeLaApp() {}

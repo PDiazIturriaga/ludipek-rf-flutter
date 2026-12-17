@@ -232,3 +232,24 @@ Future<String?> leerFoto(Uint8List bytes, String formatos) async {
     return null;
   }
 }
+
+/// "Atrás" del teléfono en Chrome: index.html lo intercepta y llama a esta función (null = nadie escucha).
+void interceptarAtras(Future<void> Function()? alVolver) {
+  try {
+    if (alVolver == null) {
+      globalContext['__ldpAtras'] = null;
+    } else {
+      final f = alVolver;
+      globalContext['__ldpAtras'] = (() {
+        f();
+      }).toJS;
+    }
+  } catch (_) {}
+}
+
+/// El usuario confirmó salir: se deja de interceptar el "atrás" y se vuelve atrás en el navegador.
+void salirDeLaApp() {
+  try {
+    globalContext.callMethod<JSAny?>('__ldpSalir'.toJS);
+  } catch (_) {}
+}

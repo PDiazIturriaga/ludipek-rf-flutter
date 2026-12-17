@@ -215,7 +215,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.16.6';
+const String kVersionApp = '2026.12.16.7';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -471,6 +471,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   @override
   void initState() {
     super.initState();
+    camara.interceptarAtras(_atrasNavegador);
     if (esBodegaPeru(bodegaActiva)) return;   // Perú: menú normal con su módulo; no se cargan datos de Chile
     _cargarAsnsActivos();
     _cargarMaestraUbicaciones();
@@ -551,6 +552,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
 
   @override
   void dispose() {
+    camara.interceptarAtras(null);
     _timerBorradores?.cancel();
     _guardarBorradores();   // último guardado al cerrar sesión
     _debounceSku?.cancel();
@@ -915,80 +917,96 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   final TextEditingController _txtScanTraslado = TextEditingController();
 
 
+  /// Botón o gesto "atrás" del teléfono: vuelve un paso dentro del módulo, luego al menú y en el menú pregunta
+  /// antes de salir. Lo usan la APK (WillPopScope) y Chrome (camara.interceptarAtras).
+  Future<bool> _alVolverAtras() async {
+    // 1. Si está en el Paso 2 de Almacenamiento, regresar al Paso 1
+    if (!_mostrarMenuCentral && _tabActual == 1 && _pasoAlmacenamiento == 2) {
+      setState(() => _pasoAlmacenamiento = 1);
+      return false;
+    }
+    // Recepción de traslados: volver un paso (pallet -> OT -> bandeja)
+    if (!_mostrarMenuCentral && _tabActual == 10 && _pasoTraslado > 0) {
+      if (_pasoTraslado == 2) {
+        setState(() { _pasoTraslado = 1; _palletTraslado = null; });
+      } else {
+        _volverBandejaTraslados();
+      }
+      return false;
+    }
+    // Carga de camión: de la carga abierta vuelve a la lista de cargas
+    if (!_mostrarMenuCentral && _tabActual == 13 && _cargaActiva != null) {
+      _volverListaCargas();
+      return false;
+    }
+    // Despacho exportación: del despacho abierto vuelve a la lista
+    if (!_mostrarMenuCentral && _tabActual == 14 && _despachoActivo != null) {
+      _volverListaDespachos();
+      return false;
+    }
+    // Revisión de pallets OT: resultado/conteo → pallets de la OT → lista de OT
+    if (!_mostrarMenuCentral && _tabActual == 20 && _revVolver()) {
+      return false;
+    }
+    // Auditoría AQL: de la auditoría abierta vuelve a la lista (sigue EN CURSO)
+    if (!_mostrarMenuCentral && _tabActual == 17 && _aqlActiva != null) {
+      setState(() => _aqlActiva = null);
+      return false;
+    }
+    // Inventario por sede: del conteo abierto vuelve a la lista (lo ingresado queda en el teléfono)
+    if (!_mostrarMenuCentral && (_tabActual == 18 || _tabActual == 19) && _peTarea != null) {
+      setState(() => _peTarea = null);
+      return false;
+    }
+    // Inventario general: del conteo abierto vuelve a la lista (lo ingresado queda en borrador)
+    if (!_mostrarMenuCentral && _tabActual == 16 && _invgenTarea != null) {
+      setState(() => _invgenTarea = null);
+      return false;
+    }
+    // 2. Si está dentro de cualquier módulo, regresar al Menú Principal sin perder datos
+    if (!_mostrarMenuCentral) {
+      setState(() => _mostrarMenuCentral = true);
+      return false;
+    }
+    // 3. Si ya está en el Menú Principal, confirmar antes de cerrar la aplicación
+    final salir = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('¿Salir de LUDIPEK WMS?', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        content: const Text('¿Desea cerrar la aplicación? Sus conteos no enviados se perderán.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('PERMANECER EN LA APP'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('SALIR'),
+          ),
+        ],
+      ),
+    );
+    return salir ?? false;
+  }
+
+  /// Chrome / app instalada desde Chrome: el "atrás" del teléfono salía de la página y la app se reiniciaba.
+  /// Ahora primero cierra lo que esté abierto encima (ventanas, pantallas) y después sigue la misma regla de la APK.
+  Future<void> _atrasNavegador() async {
+    if (!mounted) return;
+    final nav = Navigator.of(context);
+    if (nav.canPop()) {
+      await nav.maybePop();
+      return;
+    }
+    if (await _alVolverAtras()) camara.salirDeLaApp();
+  }
+
   @override
   Widget build(BuildContext context) {
 
     return WillPopScope(
-      onWillPop: () async {
-        // 1. Si está en el Paso 2 de Almacenamiento, regresar al Paso 1
-        if (!_mostrarMenuCentral && _tabActual == 1 && _pasoAlmacenamiento == 2) {
-          setState(() => _pasoAlmacenamiento = 1);
-          return false;
-        }
-        // Recepción de traslados: volver un paso (pallet -> OT -> bandeja)
-        if (!_mostrarMenuCentral && _tabActual == 10 && _pasoTraslado > 0) {
-          if (_pasoTraslado == 2) {
-            setState(() { _pasoTraslado = 1; _palletTraslado = null; });
-          } else {
-            _volverBandejaTraslados();
-          }
-          return false;
-        }
-        // Carga de camión: de la carga abierta vuelve a la lista de cargas
-        if (!_mostrarMenuCentral && _tabActual == 13 && _cargaActiva != null) {
-          _volverListaCargas();
-          return false;
-        }
-        // Despacho exportación: del despacho abierto vuelve a la lista
-        if (!_mostrarMenuCentral && _tabActual == 14 && _despachoActivo != null) {
-          _volverListaDespachos();
-          return false;
-        }
-        // Revisión de pallets OT: resultado/conteo → pallets de la OT → lista de OT
-        if (!_mostrarMenuCentral && _tabActual == 20 && _revVolver()) {
-          return false;
-        }
-        // Auditoría AQL: de la auditoría abierta vuelve a la lista (sigue EN CURSO)
-        if (!_mostrarMenuCentral && _tabActual == 17 && _aqlActiva != null) {
-          setState(() => _aqlActiva = null);
-          return false;
-        }
-        // Inventario por sede: del conteo abierto vuelve a la lista (lo ingresado queda en el teléfono)
-        if (!_mostrarMenuCentral && (_tabActual == 18 || _tabActual == 19) && _peTarea != null) {
-          setState(() => _peTarea = null);
-          return false;
-        }
-        // Inventario general: del conteo abierto vuelve a la lista (lo ingresado queda en borrador)
-        if (!_mostrarMenuCentral && _tabActual == 16 && _invgenTarea != null) {
-          setState(() => _invgenTarea = null);
-          return false;
-        }
-        // 2. Si está dentro de cualquier módulo, regresar al Menú Principal sin perder datos
-        if (!_mostrarMenuCentral) {
-          setState(() => _mostrarMenuCentral = true);
-          return false;
-        }
-        // 3. Si ya está en el Menú Principal, confirmar antes de cerrar la aplicación
-        final salir = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('¿Salir de LUDIPEK WMS?', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-            content: const Text('¿Desea cerrar la aplicación? Sus conteos no enviados se perderán.'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
-                child: const Text('PERMANECER EN LA APP'),
-              ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white),
-                onPressed: () => Navigator.of(ctx).pop(true),
-                child: const Text('SALIR'),
-              ),
-            ],
-          ),
-        );
-        return salir ?? false;
-      },
+      onWillPop: _alVolverAtras,
       child: Scaffold(
         drawer: _construirDrawer(),
         appBar: AppBar(
