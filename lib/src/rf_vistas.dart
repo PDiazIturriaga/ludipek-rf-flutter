@@ -14,6 +14,7 @@ extension _RfVistas on _TerminalRfScreenState {
     }
     final botones = [
       {'indice': 18, 'titulo': 'INVENTARIO PERÚ', 'subtitulo': 'Conteo ciego por ubicación: producto, lote y cajas', 'icono': Icons.inventory_rounded, 'color': const Color(0xFFB91C1C), 'fondo': const Color(0xFFFEE2E2)},
+      {'indice': 22, 'titulo': 'PRODUCTOS NUEVOS', 'subtitulo': '¿No está en la maestra? Escanee y diga si es unidad, display o caja', 'icono': Icons.add_box_rounded, 'color': const Color(0xFF7C3AED), 'fondo': const Color(0xFFF5F3FF)},
       {'indice': 19, 'titulo': 'INVENTARIO CONCEPCIÓN', 'subtitulo': 'Conteo ciego por zona de piso y mini rack', 'icono': Icons.inventory_rounded, 'color': const Color(0xFFB91C1C), 'fondo': const Color(0xFFFEE2E2)},
       if (_esBodegaConcepcion)
         {'indice': 10, 'titulo': 'RECIBIR TRASLADOS DE SANTIAGO', 'subtitulo': 'OT-CCP: escanear pallets, revisar y recibir', 'icono': Icons.local_shipping_rounded, 'color': const Color(0xFF0F766E), 'fondo': const Color(0xFFCCFBF1)},

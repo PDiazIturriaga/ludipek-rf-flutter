@@ -19,6 +19,7 @@ class _RevisionMaestra extends StatefulWidget {
 class _RevisionMaestraState extends State<_RevisionMaestra> {
   static const _grupos = <String, String>{
     'TODOS': 'Todos',
+    'ALTA': 'Faltan en maestra',
     'CODIGO': 'Códigos a revisar',
     'EAN': 'Escanear EAN',
     'PESO': 'Pesar',
@@ -49,6 +50,7 @@ class _RevisionMaestraState extends State<_RevisionMaestra> {
   String _usuario() => (usuarioActivo?['usuario'] ?? 'APP_RF').toString();
 
   String _grupoDe(String tipo) {
+    if (tipo == 'FALTA_EN_MAESTRA') return 'ALTA';
     if (tipo == 'CODIGO_IMPOSIBLE' || tipo == 'CODIGO_DUDOSO') return 'CODIGO';
     if (tipo == 'SIN_EAN') return 'EAN';
     return 'PESO';
@@ -56,6 +58,8 @@ class _RevisionMaestraState extends State<_RevisionMaestra> {
 
   String _etiquetaTipo(String tipo) {
     switch (tipo) {
+      case 'FALTA_EN_MAESTRA':
+        return 'FALTA EN MAESTRA';
       case 'CODIGO_IMPOSIBLE':
         return 'CÓDIGO IMPOSIBLE';
       case 'CODIGO_DUDOSO':
@@ -72,6 +76,8 @@ class _RevisionMaestraState extends State<_RevisionMaestra> {
 
   Color _colorTipo(String tipo) {
     switch (_grupoDe(tipo)) {
+      case 'ALTA':
+        return const Color(0xFF7C3AED);
       case 'CODIGO':
         return const Color(0xFFB91C1C);
       case 'EAN':
@@ -81,6 +87,7 @@ class _RevisionMaestraState extends State<_RevisionMaestra> {
   }
 
   String _empaque(Map<String, dynamic> it) {
+    if (_t(it['tipo']) == 'FALTA_EN_MAESTRA') return _t(it['marca']).isEmpty ? 'ARTÍCULO NUEVO' : _t(it['marca']).toUpperCase();
     final um = _t(it['unidad_medida']).toUpperCase();
     final mult = _n(it['multiplo']).round();
     final nombre = um == 'CAJA_MASTER' ? 'CAJA MASTER' : (um == 'UN' ? 'UNIDAD' : um);
@@ -399,6 +406,15 @@ class _RevisionMaestraState extends State<_RevisionMaestra> {
   }
 
   Future<void> _abrir(Map<String, dynamic> it) async {
+    if (_grupoDe(_t(it['tipo'])) == 'ALTA') {
+      final msg = await Navigator.of(context).push<String>(
+          MaterialPageRoute(fullscreenDialog: true, builder: (_) => _AltaFaltante(item: it)));
+      if (msg != null) {
+        widget.notificar(msg, color: const Color(0xFF047857));
+        await _cargar();
+      }
+      return;
+    }
     if (_grupoDe(_t(it['tipo'])) == 'PESO') {
       await _resolverPeso(it);
     } else {
@@ -420,7 +436,7 @@ class _RevisionMaestraState extends State<_RevisionMaestra> {
 
   @override
   Widget build(BuildContext context) {
-    final conteo = <String, int>{'TODOS': _items.length, 'CODIGO': 0, 'EAN': 0, 'PESO': 0};
+    final conteo = <String, int>{'TODOS': _items.length, 'ALTA': 0, 'CODIGO': 0, 'EAN': 0, 'PESO': 0};
     for (final it in _items) {
       final g = _grupoDe(_t(it['tipo']));
       conteo[g] = (conteo[g] ?? 0) + 1;
@@ -437,7 +453,7 @@ class _RevisionMaestraState extends State<_RevisionMaestra> {
           const Expanded(child: Text('PENDIENTES DE REVISIÓN', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13))),
           IconButton(tooltip: 'Actualizar', icon: const Icon(Icons.refresh), onPressed: _cargando ? null : _cargar),
         ]),
-        const Text('Códigos por escanear y pesos por revisar en la maestra. Toque uno para resolverlo.',
+        const Text('Artículos que faltan en la maestra, códigos por escanear y pesos por revisar. Toque uno para resolverlo.',
             style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
         const SizedBox(height: 8),
         if (_cargando)
@@ -516,6 +532,346 @@ class _RevisionMaestraState extends State<_RevisionMaestra> {
               style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
         ],
       ]),
+    );
+  }
+}
+
+/// Alta de un artículo que falta en la maestra (script 127). Pantalla completa: unidad, display y caja master
+/// con su código (o "no trae código") y sus unidades. Lo que anotó bodega en el Excel se puede usar con un toque.
+class _AltaFaltante extends StatefulWidget {
+  final Map<String, dynamic> item;
+  const _AltaFaltante({required this.item});
+  @override
+  State<_AltaFaltante> createState() => _AltaFaltanteState();
+}
+
+class _AltaFaltanteState extends State<_AltaFaltante> {
+  final _codUni = TextEditingController();
+  final _codDisp = TextEditingController();
+  final _unDisp = TextEditingController();
+  final _codCaja = TextEditingController();
+  final _unCaja = TextEditingController();
+  bool _uniSinCod = false, _dispSinCod = false, _cajaSinCod = false;
+  bool _guardando = false;
+  String _aviso = '';
+
+  Map<String, dynamic> get _it => widget.item;
+  Map<String, dynamic> get _bod => _it['bodega'] is Map ? Map<String, dynamic>.from(_it['bodega'] as Map) : {};
+  String _t(dynamic v) => (v ?? '').toString().trim();
+
+  @override
+  void dispose() {
+    for (final c in [_codUni, _codDisp, _unDisp, _codCaja, _unCaja]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  bool _gtinValido(String c) {
+    if (!RegExp(r'^[0-9]+$').hasMatch(c) || ![8, 12, 13, 14].contains(c.length)) return false;
+    var suma = 0;
+    final cuerpo = c.substring(0, c.length - 1);
+    for (var i = 0; i < cuerpo.length; i++) {
+      final d = int.parse(cuerpo[cuerpo.length - 1 - i]);
+      suma += i % 2 == 0 ? d * 3 : d;
+    }
+    return (10 - suma % 10) % 10 == int.parse(c[c.length - 1]);
+  }
+
+  bool get _hayDatosBodega {
+    final b = _bod;
+    return ['unidad', 'display', 'un_display', 'caja', 'un_caja'].any((k) => _t(b[k]).isNotEmpty && _t(b[k]) != '-') ||
+        _t(_it['codigo_ns']).isNotEmpty;
+  }
+
+  bool get _bodegaSinExistencia => _t(_bod['unidad']).toUpperCase() == 'S/E';
+
+  String _resumenBodega() {
+    final b = _bod;
+    String v(String k) => _t(b[k]).isEmpty ? '—' : _t(b[k]);
+    final partes = <String>[
+      'Unidad ${v('unidad')}',
+      'Display ${v('display')}${_t(b['un_display']).isNotEmpty ? ' × ${v('un_display')}' : ''}',
+      'Caja ${v('caja')}${_t(b['un_caja']).isNotEmpty ? ' × ${v('un_caja')}' : ''}',
+    ];
+    if (_t(_it['codigo_ns']).isNotEmpty) partes.add('NetSuite unidad ${_t(_it['codigo_ns'])}');
+    return partes.join('  ·  ');
+  }
+
+  /// S/C = sin código · S/D y =/U = no viene en display · S/E = sin existencia (no se completa nada)
+  void _usarBodega() {
+    final b = _bod;
+    bool num(String s) => RegExp(r'^[0-9]+$').hasMatch(s);
+    final u = _t(b['unidad']).toUpperCase();
+    final d = _t(b['display']).toUpperCase(), ud = _t(b['un_display']);
+    final c = _t(b['caja']).toUpperCase(), uc = _t(b['un_caja']);
+    setState(() {
+      if (num(u)) {
+        _codUni.text = u;
+      } else if (u == 'S/C') {
+        _uniSinCod = true;
+      } else if (_t(_it['codigo_ns']).isNotEmpty) {
+        _codUni.text = _t(_it['codigo_ns']);
+      }
+      if (num(ud) && int.parse(ud) > 1) {
+        _unDisp.text = ud;
+        if (num(d)) _codDisp.text = d;
+        if (d == 'S/C') _dispSinCod = true;
+      }
+      if (num(uc) && int.parse(uc) > 1) {
+        _unCaja.text = uc;
+        if (num(c)) _codCaja.text = c;
+        if (c == 'S/C') _cajaSinCod = true;
+      }
+      _aviso = 'Revise contra el empaque: si algo no calza, escanee de nuevo.';
+    });
+  }
+
+  Future<void> _escanear(TextEditingController c, String titulo) async {
+    final cod = await showDialog<String>(context: context, builder: (_) => _DialogoEscanerVivo(titulo: titulo));
+    if (cod != null && cod.trim().isNotEmpty && mounted) setState(() => c.text = cod.trim().toUpperCase());
+  }
+
+  String? _validar() {
+    final cu = _codUni.text.trim(), cd = _codDisp.text.trim(), cc = _codCaja.text.trim();
+    final ud = int.tryParse(_unDisp.text.trim()) ?? 0, uc = int.tryParse(_unCaja.text.trim()) ?? 0;
+    if (cu.isEmpty && !_uniSinCod) return 'Escanee el código de la unidad o marque "No trae código".';
+    for (final e in [MapEntry('unidad', cu), MapEntry('display', cd), MapEntry('caja', cc)]) {
+      if (e.value.isNotEmpty && RegExp(r'^[0-9]+$').hasMatch(e.value) && !_gtinValido(e.value)) {
+        return 'El código de la ${e.key} (${e.value}) no es válido: vuelva a escanear.';
+      }
+    }
+    if ((cd.isNotEmpty || _dispSinCod) && ud <= 1) return 'Indique cuántas unidades trae el display.';
+    if (ud > 1 && cd.isEmpty && !_dispSinCod) return 'Escanee el código del display o marque "No trae código".';
+    if ((cc.isNotEmpty || _cajaSinCod) && uc <= 1) return 'Indique cuántas unidades trae la caja master.';
+    if (uc > 1 && cc.isEmpty && !_cajaSinCod) return 'Escanee el código de la caja o marque "No trae código".';
+    if (ud > 1 && uc > 1 && uc <= ud) return 'La caja master debe traer más unidades que el display.';
+    final cods = [cu, cd, cc].where((x) => x.isNotEmpty).toList();
+    if (cods.toSet().length != cods.length) return 'Escaneó el mismo código en dos empaques: revise.';
+    return null;
+  }
+
+  Future<void> _darDeAlta() async {
+    final err = _validar();
+    if (err != null) {
+      setState(() => _aviso = err);
+      return;
+    }
+    setState(() {
+      _guardando = true;
+      _aviso = '';
+    });
+    try {
+      final ud = int.tryParse(_unDisp.text.trim()) ?? 0, uc = int.tryParse(_unCaja.text.trim()) ?? 0;
+      final dynamic res = await supabase.rpc('wms_maestra_alta_faltante', params: {
+        'p_sku': _t(_it['sku']),
+        'p_cod_unidad': _uniSinCod ? '' : _codUni.text.trim(),
+        'p_cod_display': ud > 1 ? (_dispSinCod ? '' : _codDisp.text.trim()) : null,
+        'p_un_display': ud > 1 ? ud : null,
+        'p_cod_caja': uc > 1 ? (_cajaSinCod ? '' : _codCaja.text.trim()) : null,
+        'p_un_caja': uc > 1 ? uc : null,
+        'p_usuario': (usuarioActivo?['usuario'] ?? 'APP_RF').toString(),
+      });
+      if (!mounted) return;
+      Navigator.pop(context, res is Map ? _t(res['mensaje']) : 'Dado de alta.');
+    } catch (e) {
+      if (!mounted) return;
+      final m = e is PostgrestException ? e.message : e.toString();
+      setState(() {
+        _guardando = false;
+        _aviso = m.contains('wms_maestra_alta_faltante') && m.contains('find')
+            ? 'Falta ejecutar el script 127 en Supabase.'
+            : m.replaceFirst('WMS: ', '');
+      });
+    }
+  }
+
+  Future<void> _noHay() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('No hay en bodega'),
+        content: Text('${_t(_it['sku'])} sale de la lista sin crearse en la maestra. Si después aparece, se agrega desde el PC.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCELAR')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('SACAR DE LA LISTA')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _guardando = true);
+    try {
+      final dynamic res = await supabase.rpc('wms_maestra_faltante_no_hay',
+          params: {'p_sku': _t(_it['sku']), 'p_usuario': (usuarioActivo?['usuario'] ?? 'APP_RF').toString()});
+      if (!mounted) return;
+      Navigator.pop(context, res is Map ? _t(res['mensaje']) : 'Sacado de la lista.');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _guardando = false;
+        _aviso = (e is PostgrestException ? e.message : e.toString()).replaceFirst('WMS: ', '');
+      });
+    }
+  }
+
+  InputDecoration _deco(String label, {Widget? suffix, bool enabled = true}) => InputDecoration(
+        labelText: label,
+        suffixIcon: suffix,
+        filled: true,
+        fillColor: enabled ? Colors.white : const Color(0xFFF1F5F9),
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+      );
+
+  Widget _bloque({required String titulo, required String ayuda, required TextEditingController cod,
+      required bool sinCod, required ValueChanged<bool> alSinCod, TextEditingController? unidades}) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFE2E8F0))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(titulo, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900)),
+        Text(ayuda, style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+        const SizedBox(height: 8),
+        if (unidades != null) ...[
+          TextField(
+            controller: unidades,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: _deco('Unidades que trae (vacío = no viene así)'),
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: 8),
+        ],
+        TextField(
+          controller: cod,
+          enabled: !sinCod,
+          textCapitalization: TextCapitalization.characters,
+          inputFormatters: [UpperCaseTextFormatter()],
+          decoration: _deco('Código de barras', enabled: !sinCod,
+              suffix: IconButton(
+                icon: const Icon(Icons.qr_code_scanner_rounded, color: Color(0xFF7C3AED)),
+                onPressed: sinCod ? null : () => _escanear(cod, 'Escanear $titulo'.toLowerCase()),
+              )),
+        ),
+        CheckboxListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          value: sinCod,
+          title: const Text('No trae código de barras', style: TextStyle(fontSize: 12.5)),
+          onChanged: (v) => setState(() {
+            alSinCod(v == true);
+            if (v == true) cod.clear();
+          }),
+        ),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const morado = Color(0xFF7C3AED);
+    return Scaffold(
+      backgroundColor: const Color(0xFFF1F5F9),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0F172A),
+        foregroundColor: Colors.white,
+        leading: IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
+        titleSpacing: 0,
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Alta de ${_t(_it['sku'])}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+          const Text('Falta en la maestra · sin esto no se puede contar', style: TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8))),
+        ]),
+      ),
+      body: SafeArea(
+        bottom: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          children: [
+            Text(_t(_it['descripcion']), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+            Text('${_t(_it['marca'])}  ·  stock NetSuite ${_t(_it['stock_ns'])} u.',
+                style: const TextStyle(fontSize: 12, color: Color(0xFF475569))),
+            if (_t(_it['que_falta']).contains('fecha corta'))
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text('Es la versión fecha corta de otro SKU (mismo producto físico).',
+                    style: TextStyle(fontSize: 12, color: Color(0xFFC2410C), fontWeight: FontWeight.bold)),
+              ),
+            if (_hayDatosBodega) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: const Color(0xFFF5F3FF), borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFC4B5FD))),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(_bodegaSinExistencia ? 'Bodega anotó S/E: sin existencia física' : 'Lo que anotó bodega en el Excel',
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: morado)),
+                  const SizedBox(height: 2),
+                  Text(_resumenBodega(), style: const TextStyle(fontSize: 12)),
+                  if (!_bodegaSinExistencia)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(onPressed: _guardando ? null : _usarBodega,
+                          icon: const Icon(Icons.download_done_rounded, size: 18), label: const Text('USAR LO QUE ANOTÓ BODEGA')),
+                    ),
+                ]),
+              ),
+            ],
+            const SizedBox(height: 12),
+            _bloque(titulo: 'Unidad', ayuda: 'El producto suelto, como se vende.', cod: _codUni, sinCod: _uniSinCod,
+                alSinCod: (v) => _uniSinCod = v),
+            _bloque(titulo: 'Display', ayuda: 'Solo si viene en display (exhibidor). Si no, deje las unidades vacías.',
+                cod: _codDisp, sinCod: _dispSinCod, alSinCod: (v) => _dispSinCod = v, unidades: _unDisp),
+            _bloque(titulo: 'Caja master', ayuda: 'La caja de embarque con varias unidades o displays.',
+                cod: _codCaja, sinCod: _cajaSinCod, alSinCod: (v) => _cajaSinCod = v, unidades: _unCaja),
+          ],
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+          decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: Color(0xFFE2E8F0)))),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (_aviso.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(_aviso, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold,
+                    color: _aviso.startsWith('Revise contra') ? const Color(0xFF7C3AED) : const Color(0xFFB91C1C))),
+              ),
+            Row(children: [
+              Expanded(
+                child: SizedBox(
+                  height: 50,
+                  child: OutlinedButton(
+                    onPressed: _guardando ? null : _noHay,
+                    child: const Text('NO HAY EN BODEGA', textAlign: TextAlign.center, style: TextStyle(fontSize: 12)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: SizedBox(
+                  height: 50,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: morado, foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                    onPressed: _guardando ? null : _darDeAlta,
+                    icon: _guardando
+                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        : const Icon(Icons.add_task_rounded),
+                    label: const Text('DAR DE ALTA', style: TextStyle(fontWeight: FontWeight.w900)),
+                  ),
+                ),
+              ),
+            ]),
+          ]),
+        ),
+      ),
     );
   }
 }

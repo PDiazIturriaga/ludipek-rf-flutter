@@ -329,7 +329,12 @@ extension _RfBase on _TerminalRfScreenState {
   bool _tienePermisoModulo(int idx) {
     // Inventario por sede (script 83): Perú solo ve el suyo; el de Concepción solo existe en Concepción.
     final esPeru = esBodegaPeru(bodegaActiva);
-    if (esPeru != (idx == 18)) return false;
+    // Productos nuevos (22, script 128): solo en las bodegas de Perú (Bodega Peru, Céntrica y Trujillo).
+    if (idx == 22) {
+      if (!RegExp(r'PER[UÚ]|C[EÉ]NTRICA|TRUJILLO', caseSensitive: false).hasMatch(bodegaActiva)) return false;
+    } else if (esPeru != (idx == 18)) {
+      return false;
+    }
     if (idx == 19 && !_esBodegaConcepcion) return false;
     // Concepción solo muestra sus módulos (lista _modulosConcepcion en main.dart), aunque el usuario sea ADMIN.
     if (_esBodegaConcepcion && !_TerminalRfScreenState._modulosConcepcion.contains(idx)) return false;
@@ -501,7 +506,7 @@ extension _RfBase on _TerminalRfScreenState {
   String _nombreModuloActual() {
     const nombres = {0: 'RECEPCION', 1: 'ALMACENAMIENTO', 2: 'REABASTECIMIENTO', 3: 'STOCK_CONTEO', 4: 'MAESTRA',
                      5: 'PICKING_FARMACIA', 6: 'VACIAS', 7: 'CICLICO_SKU', 8: 'PACKING', 9: 'PICKING', 10: 'TRASLADOS_CCP',
-                     11: 'CONSULTA_STOCK', 12: 'PICKING_OT', 13: 'CARGA_CAMION', 14: 'DESPACHO_EXPORT', 15: 'OCUPACION', 16: 'INVENTARIO_GENERAL', 17: 'CALIDAD_AQL', 18: 'INVENTARIO_PERU', 19: 'INVENTARIO_CCP', 20: 'REVISION_OT', 21: 'ETIQUETAS_LPN'};
+                     11: 'CONSULTA_STOCK', 12: 'PICKING_OT', 13: 'CARGA_CAMION', 14: 'DESPACHO_EXPORT', 15: 'OCUPACION', 16: 'INVENTARIO_GENERAL', 17: 'CALIDAD_AQL', 18: 'INVENTARIO_PERU', 19: 'INVENTARIO_CCP', 20: 'REVISION_OT', 21: 'ETIQUETAS_LPN', 22: 'PRODUCTOS_NUEVOS'};
     return _mostrarMenuCentral ? 'MENU' : (nombres[_tabActual] ?? 'MODULO_$_tabActual');
   }
 
