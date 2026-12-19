@@ -14,7 +14,8 @@ class _PantallaConteoCiego extends StatefulWidget {
   final String etiquetaLpn;
   final String codigoInicial;
   final BuscarProductoConteo buscarProducto;
-  final bool Function(String lpn) lpnRepetido;
+  /// true si ESA misma combinación LPN + SKU + lote ya está contada (un pallet puede traer varios lotes o SKU).
+  final bool Function(String lpn, String sku, String lote) lpnRepetido;
   final Future<void> Function(TextEditingController campo, String titulo) escanear;
 
   const _PantallaConteoCiego({
@@ -29,7 +30,7 @@ class _PantallaConteoCiego extends StatefulWidget {
     this.lpnRepetido = _sinRepetidos,
   });
 
-  static bool _sinRepetidos(String _) => false;
+  static bool _sinRepetidos(String a, String b, String c) => false;
 
   @override
   State<_PantallaConteoCiego> createState() => _PantallaConteoCiegoState();
@@ -140,8 +141,13 @@ class _PantallaConteoCiegoState extends State<_PantallaConteoCiego> {
       return;
     }
     final lpn = _txtLpn.text.trim().toUpperCase();
-    if (lpn.isNotEmpty && widget.lpnRepetido(lpn)) {
-      setState(() => _aviso = '$lpn ya está en este conteo.');
+    final loteLinea = _txtLote.text.trim().isEmpty ? 'S/L' : _txtLote.text.trim().toUpperCase();
+    final skuLinea = _prod!['sku'].toString();
+    // Un pallet con varios lotes (o varios SKU) se cuenta con una línea por lote y el mismo LPN.
+    // Solo se frena la línea repetida exacta (mismo LPN, SKU y lote).
+    if (lpn.isNotEmpty && widget.lpnRepetido(lpn, skuLinea, loteLinea)) {
+      setState(() => _aviso = '$lpn ya tiene $skuLinea lote $loteLinea en este conteo. '
+          'Si hay más cantidad, borre esa línea y cuéntela de nuevo con el total.');
       return;
     }
     final partes = <String>[if (nCajas > 0) '$nCajas cj', if (nDisp > 0) '$nDisp display', if (nUn > 0) '$nUn UN'];
@@ -347,6 +353,11 @@ class _PantallaConteoCiegoState extends State<_PantallaConteoCiego> {
             ],
             if (widget.pideLpn) ...[
               _titulo('LPN (OPCIONAL)'),
+              const Padding(
+                padding: EdgeInsets.only(bottom: 6),
+                child: Text('¿Pallet con varios lotes? Agregue una línea por lote con el mismo LPN.',
+                    style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+              ),
               TextField(
                 controller: _txtLpn,
                 textCapitalization: TextCapitalization.characters,

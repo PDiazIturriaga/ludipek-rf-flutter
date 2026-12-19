@@ -461,7 +461,8 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
         pideLpn: true,
         etiquetaLpn: esPicking ? 'LPN (si tiene)' : 'LPN del pallet (vacío = sin etiqueta)',
         codigoInicial: codigo ?? '',
-        lpnRepetido: (lpn) => _invgenLineas.any((l) => (l['lpn'] ?? '') == lpn),
+        lpnRepetido: (lpn, sku, lote) => _invgenLineas.any((l) =>
+            (l['lpn'] ?? '') == lpn && (l['sku'] ?? '') == sku && (l['lote'] ?? '') == lote),
         escanear: (campo, titulo) => _escanearParaCampo(campo, titulo),
         buscarProducto: (v) async {
           try {
@@ -866,6 +867,12 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                           Text('Hallazgo: ${l['motivo']}', style: const TextStyle(fontSize: 10.5, color: Color(0xFFB91C1C))),
                       ]),
                     ),
+                    if (l['lpn'] != null)
+                      IconButton(
+                        tooltip: 'Otro lote de este pallet',
+                        icon: const Icon(Icons.library_add_rounded, color: Color(0xFF4338CA), size: 20),
+                        onPressed: () => _invgenDialogoCiego(codigo: l['lpn'].toString()),
+                      ),
                     IconButton(
                       icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFB91C1C), size: 20),
                       onPressed: () => setState(() => lineas.removeAt(en.key)),
