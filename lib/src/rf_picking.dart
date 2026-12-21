@@ -1142,6 +1142,72 @@ extension _RfPicking on _TerminalRfScreenState {
     return su == 0 ? '$cj cj' : '$cj cj + $su UN';
   }
 
+  /// Pallet cerrado de la OT: reimprimir su etiqueta o reabrirlo para agregar cajas (script 131).
+  Future<void> _opcionesPalletCerrado(Map p) async {
+    final lpn = (p['lpn'] ?? '').toString();
+    final op = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            title: Text(lpn, style: const TextStyle(fontWeight: FontWeight.w900)),
+            subtitle: Text('${p['cajas'] ?? 0} cajas · cerrado'),
+          ),
+          const Divider(height: 1),
+          ListTile(
+            leading: const Icon(Icons.print_rounded, color: Color(0xFF1D4ED8)),
+            title: const Text('Reimprimir etiqueta', style: TextStyle(fontWeight: FontWeight.bold)),
+            onTap: () => Navigator.pop(ctx, 'imprimir'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.lock_open_rounded, color: Color(0xFFEA580C)),
+            title: const Text('Reabrir para agregar cajas', style: TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: const Text('Queda como pallet abierto; al terminar, ciérrelo de nuevo'),
+            onTap: () => Navigator.pop(ctx, 'reabrir'),
+          ),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+    if (!mounted || op == null) return;
+    if (op == 'imprimir') {
+      await _imprimirPalletOt(p);
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Reabrir $lpn'),
+        content: const Text('El pallet vuelve a quedar abierto para agregar cajas. Al terminar, ciérrelo y reimprima su etiqueta.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCELAR')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('REABRIR')),
+        ],
+      ),
+    );
+    if (ok == true) await _reabrirPalletOt(lpn);
+  }
+
+  Future<void> _reabrirPalletOt(String lpn) async {
+    final id = _ordenActivaId;
+    if (id == null || _otOcupado) return;
+    setState(() => _otOcupado = true);
+    try {
+      final r = Map<String, dynamic>.from(await supabase.rpc('wms_ot_reabrir_pallet',
+          params: {'p_orden_id': id, 'p_lpn': lpn, 'p_usuario': _usuarioRf()}) as Map);
+      await _cargarEstadoOt();
+      _notificar((r['mensaje'] ?? 'Pallet $lpn reabierto.').toString(),
+          color: r['tenia_revision'] == true ? const Color(0xFFD97706) : const Color(0xFF047857));
+    } catch (e) {
+      final m = e is PostgrestException ? e.message : e.toString();
+      _notificar(m.contains('wms_ot_reabrir_pallet') && (m.contains('PGRST202') || m.contains('Could not find'))
+          ? 'Falta ejecutar 131_ot_reabrir_pallet.sql en Supabase.'
+          : m.replaceFirst('WMS: ', ''), color: Colors.red);
+    } finally {
+      if (mounted) setState(() => _otOcupado = false);
+    }
+  }
+
   /// OT a Concepción: abre el pallet con la etiqueta LPN escaneada (script 90).
   Future<void> _abrirPalletOt(String codigo) async {
     final id = _ordenActivaId;
@@ -1402,13 +1468,13 @@ extension _RfPicking on _TerminalRfScreenState {
         )),
         if (cerrados.isNotEmpty) ...[
           const SizedBox(height: 10),
-          Text('${cerrados.length} pallet(s) cerrado(s) · toque uno para reimprimir su etiqueta:',
+          Text('${cerrados.length} pallet(s) cerrado(s) · toque uno para reimprimir o reabrir:',
               style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
           const SizedBox(height: 4),
           Wrap(spacing: 6, runSpacing: 4, children: cerrados.map((p) => ActionChip(
                 avatar: const Icon(Icons.check_circle, size: 16, color: Color(0xFF047857)),
                 label: Text('${p['lpn']} · ${p['cajas']} cj', style: const TextStyle(fontSize: 11)),
-                onPressed: () => _imprimirPalletOt(p),
+                onPressed: () => _opcionesPalletCerrado(p),
               )).toList()),
         ],
         if (totalPickeado > 0) ...[
@@ -1480,7 +1546,7 @@ extension _RfPicking on _TerminalRfScreenState {
           Wrap(spacing: 6, runSpacing: 4, children: cerrados.map((p) => ActionChip(
                 avatar: const Icon(Icons.check_circle, size: 16, color: Color(0xFF047857)),
                 label: Text('${p['lpn']} · ${p['cajas']} cj', style: const TextStyle(fontSize: 11)),
-                onPressed: () => _imprimirPalletOt(p),
+                onPressed: () => _opcionesPalletCerrado(p),
               )).toList()),
         ],
       ]),
