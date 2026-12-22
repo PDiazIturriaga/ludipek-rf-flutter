@@ -133,7 +133,10 @@ String? normalizarFechaSql(String? fechaTexto) {
 /// Devuelve: gtin (14 dígitos), vencimiento (DD/MM/AAAA; día "00" = último día del mes), lote, serie, sscc,
 /// cajas (AI 37), oc (AI 400). Un EAN-13 / DUN-14 suelto NO es GS1: devuelve {}.
 Map<String, dynamic> parsearCodigoGs1128(String cadenaCruda) {
-  var s = cadenaCruda.trim().replaceFirst(RegExp(r'^\][A-Za-z]\d'), '');
+  // El lector puede anteponer el FNC1 / GS (se ve como "▯") u otro carácter de control: se quita todo lo que no sea
+  // letra, número, "(" o "]" al inicio; los GS de en medio se mantienen (separan lote / serie)
+  var s = cadenaCruda.replaceFirst(RegExp(r'^[^0-9A-Za-z(\]]+'), '').trim().replaceFirst(RegExp(r'^\][A-Za-z]\d'), '');
+  s = s.replaceFirst(RegExp(r'^[^0-9A-Za-z(]+'), '');
   final Map<String, dynamic> resultado = {};
   if (s.isEmpty) return resultado;
 
@@ -219,7 +222,7 @@ Map<String, dynamic> parsearCodigoGs1128(String cadenaCruda) {
 ///     más su lote y vencimiento (DD/MM/AAAA) para completarlos solos
 ///   · cualquier otro código (EAN, SKU, LPN) → tal cual
 Map<String, String> leerCodigoProducto(String raw) {
-  final limpio = raw.trim();
+  final limpio = raw.replaceAll(RegExp(r'^[^0-9A-Za-z(\]\-]+'), '').trim();
   final g = parsearCodigoGs1128(limpio);
   final gtin = (g['gtin'] ?? '').toString();
   if (gtin.length == 14) {
