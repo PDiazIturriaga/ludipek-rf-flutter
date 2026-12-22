@@ -163,7 +163,7 @@ class _RevisionMaestraState extends State<_RevisionMaestra> {
   Future<String?> _escanear(String titulo) async {
     final cod = await showDialog<String>(context: context, builder: (_) => _DialogoEscanerVivo(titulo: titulo));
     if (cod == null || cod.trim().isEmpty) return null;
-    return cod.trim().toUpperCase();
+    return leerCodigoProducto(cod)['codigo']!.trim().toUpperCase();   // QR GS1 → solo el código del producto
   }
 
   Future<bool> _llamar(Map<String, dynamic> fila, String accion, {String? codigo, double? pesoGr}) async {
@@ -220,7 +220,7 @@ class _RevisionMaestraState extends State<_RevisionMaestra> {
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
         Future<void> guardar(String accion) async {
-          final cod = txt.text.trim().toUpperCase();
+          final cod = leerCodigoProducto(txt.text)['codigo']!.trim().toUpperCase();
           if (accion == 'CODIGO') {
             if (cod.isEmpty) {
               setD(() => error = 'Escanee o escriba el código del empaque.');
@@ -629,10 +629,17 @@ class _AltaFaltanteState extends State<_AltaFaltante> {
 
   Future<void> _escanear(TextEditingController c, String titulo) async {
     final cod = await showDialog<String>(context: context, builder: (_) => _DialogoEscanerVivo(titulo: titulo));
-    if (cod != null && cod.trim().isNotEmpty && mounted) setState(() => c.text = cod.trim().toUpperCase());
+    if (cod != null && cod.trim().isNotEmpty && mounted) {
+      setState(() => c.text = leerCodigoProducto(cod)['codigo']!.trim().toUpperCase());   // QR GS1 → solo el GTIN
+    }
   }
 
   String? _validar() {
+    // Lo escrito o pistoleado también: si es un QR GS1 queda solo el código del producto (sin lote ni fecha)
+    for (final c in [_codUni, _codDisp, _codCaja]) {
+      final limpio = leerCodigoProducto(c.text)['codigo']!.trim().toUpperCase();
+      if (c.text.trim().isNotEmpty && limpio != c.text.trim().toUpperCase()) c.text = limpio;
+    }
     final cu = _codUni.text.trim(), cd = _codDisp.text.trim(), cc = _codCaja.text.trim();
     final ud = int.tryParse(_unDisp.text.trim()) ?? 0, uc = int.tryParse(_unCaja.text.trim()) ?? 0;
     if (cu.isEmpty && !_uniSinCod) return 'Escanee el código de la unidad o marque "No trae código".';
