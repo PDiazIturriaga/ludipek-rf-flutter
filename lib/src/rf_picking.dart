@@ -308,14 +308,14 @@ extension _RfPicking on _TerminalRfScreenState {
 
       if ((resDetalle as List).isNotEmpty) {
         final resMaestra = await _leerMaestraPorSkus(
-          resDetalle.map((d) => skuBase((d as Map)['sku'])).where((x) => x.isNotEmpty).toSet().toList(),
+          resDetalle.map((d) => skuFisico((d as Map)['sku'])).where((x) => x.isNotEmpty).toSet().toList(),
         );
 
         final List lineasCargadas = [];
 
         for (var det in resDetalle) {
           final skuOv = (det['sku'] ?? '').toString().trim().toUpperCase();
-          final skuOvLimpio = skuBase(skuOv);
+          final skuOvLimpio = skuFisico(skuOv);   // USA601FC se pickea con el producto USA601
 
           // Coincidencia EXACTA de SKU: la búsqueda por subcadena mezclaba productos (ej. USA60 con USA601)
           final matchesMaestra = resMaestra.where((m) => skuBase(m['sku']) == skuOvLimpio).toList();
@@ -878,7 +878,7 @@ extension _RfPicking on _TerminalRfScreenState {
       final l = rawL as Map;
       final List picks = (l['picks_nuevos'] as List?) ?? [];
       if (picks.isEmpty) continue;
-      final sku = skuBase(l['sku']);
+      final sku = skuFisico(l['sku']);   // el stock del WMS está en el SKU base (también el de fecha corta)
       final List pendientes = [];
       for (final rawP in picks) {
         final p = rawP as Map;
@@ -1165,6 +1165,12 @@ extension _RfPicking on _TerminalRfScreenState {
             subtitle: const Text('Queda como pallet abierto; al terminar, ciérrelo de nuevo'),
             onTap: () => Navigator.pop(ctx, 'reabrir'),
           ),
+          ListTile(
+            leading: const Icon(Icons.move_up_rounded, color: Color(0xFF7C3AED)),
+            title: const Text('Mover cajas a otro pallet', style: TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: const Text('Un SKU / lote a otro pallet de la OT o a una etiqueta LPN nueva'),
+            onTap: () => Navigator.pop(ctx, 'mover'),
+          ),
           const SizedBox(height: 8),
         ]),
       ),
@@ -1172,6 +1178,10 @@ extension _RfPicking on _TerminalRfScreenState {
     if (!mounted || op == null) return;
     if (op == 'imprimir') {
       await _imprimirPalletOt(p);
+      return;
+    }
+    if (op == 'mover') {
+      await _moverCajasOt(p);
       return;
     }
     final ok = await showDialog<bool>(
@@ -1186,6 +1196,156 @@ extension _RfPicking on _TerminalRfScreenState {
       ),
     );
     if (ok == true) await _reabrirPalletOt(lpn);
+  }
+
+  /// Mover cajas de un pallet a otro durante el picking de la OT (script 134): se elige SKU / lote, cuántas cajas
+  /// y el destino (otro pallet de la OT o una etiqueta LPN nueva escaneada).
+  Future<void> _moverCajasOt(Map pallet) async {
+    final origen = (pallet['lpn'] ?? '').toString();
+    final lineas = ((pallet['lineas'] as List?) ?? const []).map((x) => Map<String, dynamic>.from(x as Map)).toList();
+    if (lineas.isEmpty) {
+      _notificar('El pallet $origen no tiene cajas.', color: Colors.orange);
+      return;
+    }
+    final otros = ((_otEstado?['pallets'] as List?) ?? const [])
+        .map((x) => Map<String, dynamic>.from(x as Map))
+        .where((x) => x['lpn'] != origen && x['estado'] != 'DESPACHADO')
+        .toList();
+    int sel = 0;
+    String destino = otros.isNotEmpty ? otros.first['lpn'].toString() : '_NUEVO';
+    final txtCajas = TextEditingController(text: '${lineas.first['cajas'] ?? 1}');
+    final txtNuevo = TextEditingController();
+    String aviso = '';
+    final datos = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
+        final l = lineas[sel];
+        final maxCj = ((l['cajas'] as num?) ?? 0).toInt();
+        return AlertDialog(
+          title: Text('Mover cajas de $origen'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('1. ¿Qué producto?', style: TextStyle(fontWeight: FontWeight.bold)),
+                ...lineas.asMap().entries.map((en) => RadioListTile<int>(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      value: en.key,
+                      groupValue: sel,
+                      onChanged: (v) => setD(() {
+                        sel = v ?? 0;
+                        txtCajas.text = '${lineas[sel]['cajas'] ?? 1}';
+                      }),
+                      title: Text('${en.value['sku']} · lote ${en.value['lote'] ?? 'S/L'}',
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                      subtitle: Text('${en.value['cajas']} cj · ${en.value['unidades_totales']} UN'
+                          '${(en.value['fecha_vencimiento_cl'] ?? '').toString().isNotEmpty ? ' · vence ${en.value['fecha_vencimiento_cl']}' : ''}'),
+                    )),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: txtCajas,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: InputDecoration(labelText: '2. ¿Cuántas cajas? (máx. $maxCj)', border: const OutlineInputBorder(), isDense: true),
+                ),
+                const SizedBox(height: 12),
+                const Text('3. ¿A qué pallet?', style: TextStyle(fontWeight: FontWeight.bold)),
+                ...otros.map((x) => RadioListTile<String>(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      value: x['lpn'].toString(),
+                      groupValue: destino,
+                      onChanged: (v) => setD(() => destino = v ?? destino),
+                      title: Text(x['lpn'].toString(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                      subtitle: Text('${x['estado'] == 'ABIERTO' ? 'abierto' : 'cerrado'} · ${x['cajas']} cj'),
+                    )),
+                RadioListTile<String>(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: '_NUEVO',
+                  groupValue: destino,
+                  onChanged: (v) => setD(() => destino = '_NUEVO'),
+                  title: const Text('Etiqueta LPN nueva', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                ),
+                if (destino == '_NUEVO')
+                  Row(children: [
+                    Expanded(
+                      child: TextField(
+                        controller: txtNuevo,
+                        textCapitalization: TextCapitalization.characters,
+                        decoration: const InputDecoration(labelText: 'LPN de la etiqueta', border: OutlineInputBorder(), isDense: true),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.qr_code_scanner_rounded),
+                      onPressed: () async {
+                        await _escanearParaCampo(txtNuevo, 'Escanear etiqueta LPN');
+                        setD(() {});
+                      },
+                    ),
+                  ]),
+                if (aviso.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(aviso, style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+                  ),
+              ]),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCELAR')),
+            ElevatedButton(
+              onPressed: () {
+                final n = int.tryParse(txtCajas.text.trim()) ?? 0;
+                final dest = destino == '_NUEVO' ? txtNuevo.text.trim().toUpperCase() : destino;
+                if (n <= 0 || n > maxCj) {
+                  setD(() => aviso = 'Cajas entre 1 y $maxCj.');
+                  return;
+                }
+                if (dest.isEmpty) {
+                  setD(() => aviso = 'Escanee la etiqueta LPN nueva.');
+                  return;
+                }
+                Navigator.pop(ctx, {'linea': lineas[sel], 'cajas': n, 'destino': dest});
+              },
+              child: const Text('MOVER'),
+            ),
+          ],
+        );
+      }),
+    );
+    txtCajas.dispose();
+    txtNuevo.dispose();
+    if (datos == null || !mounted) return;
+    final id = _ordenActivaId;
+    if (id == null || _otOcupado) return;
+    setState(() => _otOcupado = true);
+    try {
+      final l = datos['linea'] as Map<String, dynamic>;
+      final r = Map<String, dynamic>.from(await supabase.rpc('wms_ot_mover_cajas_picking', params: {
+        'p_orden_id': id,
+        'p_lpn_origen': origen,
+        'p_sku': l['sku'],
+        'p_lote': l['lote'],
+        'p_vencimiento': l['fecha_vencimiento_cl'],
+        'p_cajas': datos['cajas'],
+        'p_lpn_destino': datos['destino'],
+        'p_usuario': _usuarioRf(),
+      }) as Map);
+      await _cargarEstadoOt();
+      _notificar('${r['movidas']} caja(s) de ${l['sku']} pasaron de $origen a ${r['lpn_destino']}'
+          '${r['nuevo'] == true ? ' (pallet nuevo)' : ''}'
+          '${r['origen_eliminado'] == true ? '. $origen quedó vacío y se eliminó' : ''}. Reimprima las etiquetas de ambos pallets.',
+          color: const Color(0xFF047857));
+    } catch (e) {
+      final m = e is PostgrestException ? e.message : e.toString();
+      _notificar(m.contains('wms_ot_mover_cajas_picking') && (m.contains('PGRST202') || m.contains('Could not find'))
+          ? 'Falta ejecutar 134_ot_mover_cajas_celular.sql en Supabase.'
+          : m.replaceFirst('WMS: ', ''), color: Colors.red);
+    } finally {
+      if (mounted) setState(() => _otOcupado = false);
+    }
   }
 
   Future<void> _reabrirPalletOt(String lpn) async {
@@ -1468,7 +1628,7 @@ extension _RfPicking on _TerminalRfScreenState {
         )),
         if (cerrados.isNotEmpty) ...[
           const SizedBox(height: 10),
-          Text('${cerrados.length} pallet(s) cerrado(s) · toque uno para reimprimir o reabrir:',
+          Text('${cerrados.length} pallet(s) cerrado(s) · toque uno para reimprimir, reabrir o mover cajas:',
               style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
           const SizedBox(height: 4),
           Wrap(spacing: 6, runSpacing: 4, children: cerrados.map((p) => ActionChip(
@@ -1536,6 +1696,11 @@ extension _RfPicking on _TerminalRfScreenState {
           ],
           const SizedBox(width: 6),
           IconButton(
+            tooltip: 'Mover cajas de este pallet a otro',
+            onPressed: actual == null || _otOcupado ? null : () => _moverCajasOt(actual),
+            icon: const Icon(Icons.move_up_rounded, color: Color(0xFF7C3AED)),
+          ),
+          IconButton(
             tooltip: 'Imprimir contenido del pallet actual',
             onPressed: actual == null ? null : () => _imprimirPalletOt(actual),
             icon: const Icon(Icons.print_outlined),
@@ -1600,7 +1765,7 @@ extension _RfPicking on _TerminalRfScreenState {
 
       List lotesDisponibles = [];
       try {
-        final skuRaiz = skuBase(linea['sku']);
+        final skuRaiz = skuFisico(linea['sku']);
         final Map agrupado = {};
 
         // SKU exacto (antes ilike '%SKU%' traía lotes de otros productos) y sin lotes bloqueados por QA
@@ -1655,6 +1820,34 @@ extension _RfPicking on _TerminalRfScreenState {
           if (pa != pb) return pa.compareTo(pb);
           return (b['stock'] as int).compareTo(a['stock'] as int);
         });
+        // Fecha corta: los lotes recibidos en las OC especiales (script 139) son del SKU FC de NetSuite.
+        //   · pedido de USA601FC → solo esos lotes   · pedido de USA601 normal → sin esos lotes
+        // Sin la tabla del script 139, un pedido FC usa la regla de la fecha (vence hasta kFechaCortaHasta).
+        final lotesFc = (await lotesFechaCorta())[skuRaiz] ?? const <String>{};
+        String loteDe(dynamic e) =>
+            (e as Map)['lote_venc'].toString().split(' [Rack:').first.split(' / ').first.trim().toUpperCase();
+        final bool lineaFc = esSkuFechaCorta(linea['sku']);
+        if (lineaFc && lotesFc.isNotEmpty) {
+          lotesDisponibles = lotesDisponibles.where((e) => lotesFc.contains(loteDe(e))).toList();
+        } else if (lineaFc) {
+          final limite = DateTime.parse(kFechaCortaHasta);
+          lotesDisponibles = lotesDisponibles.where((e) {
+            final k = (e as Map)['lote_venc'].toString().split(' [Rack:').first;
+            final m = RegExp(r'(\d{1,2})[-/](\d{1,2})[-/](\d{4})').firstMatch(k);
+            if (m == null) return false;
+            final f = DateTime.tryParse('${m.group(3)}-${m.group(2)!.padLeft(2, '0')}-${m.group(1)!.padLeft(2, '0')}');
+            return f != null && !f.isAfter(limite);
+          }).toList();
+        } else if (lotesFc.isNotEmpty && !_ovActivaEsOt) {
+          // Pedido de NetSuite con el SKU normal: los lotes FC no se ofrecen.
+          // OT a Concepción: el Excel de abastecimiento carga "LKD650 FC" como LKD650, así que ahí se ofrecen todos
+          // y el operador elige el lote FC (como hasta ahora).
+          lotesDisponibles = lotesDisponibles.where((e) => !lotesFc.contains(loteDe(e))).toList();
+        }
+        if (lineaFc && lotesDisponibles.isEmpty) {
+          _notificar('${linea['sku']} es fecha corta y no hay stock de sus lotes en el WMS. '
+              'Use OTRO y escriba el lote y la fecha de la caja.', color: Colors.orange);
+        }
       } catch (_) {}
 
       // OT a Concepción: cada caja va al pallet LPN abierto y pide la foto de la fecha

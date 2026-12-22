@@ -217,7 +217,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.21.1';
+const String kVersionApp = '2026.12.22.1';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -279,6 +279,42 @@ String skuBase(dynamic sku) {
   var s = (sku ?? '').toString().trim().toUpperCase();
   if (s.endsWith('-FA')) s = s.substring(0, s.length - 3).trim();
   return s;
+}
+
+/// Fecha corta de Inaba: NetSuite separa el stock de vencimiento corto con el SKU + "FC" (USA601FC, "LKD650 FC").
+/// En la bodega es el MISMO producto (mismo código de barras, mismo stock del WMS): se pickea con el SKU base
+/// y solo con lotes que vencen hasta [kFechaCortaHasta].
+final RegExp _reSkuFc = RegExp(r'^([A-Z]+\d+[A-Z]?)[\s-]*FC$');
+const String kFechaCortaHasta = '2027-12-31';
+
+bool esSkuFechaCorta(dynamic sku) => _reSkuFc.hasMatch(skuBase(sku));
+
+/// Lotes de fecha corta (script 139: recibidos en las OC especiales 2250/2251/2252): SKU base → lotes.
+/// Se lee una vez cada 10 minutos. Sin el script 139 queda vacío y se usa la regla de la fecha.
+Map<String, Set<String>> _lotesFc = {};
+DateTime? _lotesFcLeidos;
+
+Future<Map<String, Set<String>>> lotesFechaCorta() async {
+  if (_lotesFcLeidos != null && DateTime.now().difference(_lotesFcLeidos!).inMinutes < 10) return _lotesFc;
+  try {
+    final res = await supabase.from('wms_lotes_fecha_corta').select('sku_base, lote');
+    final Map<String, Set<String>> m = {};
+    for (final r in (res as List)) {
+      final sku = ((r as Map)['sku_base'] ?? '').toString().trim().toUpperCase();
+      final lote = (r['lote'] ?? '').toString().trim().toUpperCase();
+      if (sku.isNotEmpty && lote.isNotEmpty) m.putIfAbsent(sku, () => <String>{}).add(lote);
+    }
+    _lotesFc = m;
+    _lotesFcLeidos = DateTime.now();
+  } catch (_) {}
+  return _lotesFc;
+}
+
+/// SKU físico del WMS: sin "-FA" y sin "FC" ("USA601FC" → "USA601").
+String skuFisico(dynamic sku) {
+  final s = skuBase(sku);
+  final m = _reSkuFc.firstMatch(s);
+  return m != null ? m.group(1)! : s;
 }
 
 

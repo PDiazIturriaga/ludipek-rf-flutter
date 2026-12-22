@@ -323,14 +323,14 @@ extension _RfPacking on _TerminalRfScreenState {
       final idNum = int.tryParse(key) ?? 0;
       final resDet = await supabase.from('netsuite_detalle_ov').select().eq('orden_id', idNum);
       final resMaestra = await _leerMaestraPorSkus(
-        (resDet as List).map((d) => skuBase((d as Map)['sku'])).where((x) => x.isNotEmpty).toSet().toList(),
+        (resDet as List).map((d) => skuFisico((d as Map)['sku'])).where((x) => x.isNotEmpty).toSet().toList(),
       );
 
       final List listaTemp = [];
 
       for (final det in resDet) {
         final skuOv = (det['sku'] ?? '').toString().trim().toUpperCase();
-        final skuLimpio = skuBase(skuOv);
+        final skuLimpio = skuFisico(skuOv);   // USA601FC = producto USA601
 
         // Coincidencia EXACTA (antes "contains" con un SKU vacío en maestra coincidía con todo)
         final matchesM = resMaestra.where((m) => skuBase(m['sku']) == skuLimpio).toList();
