@@ -554,8 +554,15 @@ class _AltaFaltanteState extends State<_AltaFaltante> {
   bool _uniSinCod = false, _dispSinCod = false, _cajaSinCod = false;
   bool _guardando = false;
   String _aviso = '';
+  final _ficha = _FichaProducto();   // script 144: ficha completa del producto
 
   Map<String, dynamic> get _it => widget.item;
+
+  @override
+  void initState() {
+    super.initState();
+    _ficha.prellenar(descripcion: _t(widget.item['descripcion']), marcaTxt: _t(widget.item['marca']));
+  }
   Map<String, dynamic> get _bod => _it['bodega'] is Map ? Map<String, dynamic>.from(_it['bodega'] as Map) : {};
   String _t(dynamic v) => (v ?? '').toString().trim();
 
@@ -564,6 +571,7 @@ class _AltaFaltanteState extends State<_AltaFaltante> {
     for (final c in [_codUni, _codDisp, _unDisp, _codCaja, _unCaja]) {
       c.dispose();
     }
+    _ficha.dispose();
     super.dispose();
   }
 
@@ -655,7 +663,7 @@ class _AltaFaltanteState extends State<_AltaFaltante> {
     if (ud > 1 && uc > 1 && uc <= ud) return 'La caja master debe traer más unidades que el display.';
     final cods = [cu, cd, cc].where((x) => x.isNotEmpty).toList();
     if (cods.toSet().length != cods.length) return 'Escaneó el mismo código en dos empaques: revise.';
-    return null;
+    return _ficha.validar();
   }
 
   Future<void> _darDeAlta() async {
@@ -680,7 +688,21 @@ class _AltaFaltanteState extends State<_AltaFaltante> {
         'p_usuario': (usuarioActivo?['usuario'] ?? 'APP_RF').toString(),
       });
       if (!mounted) return;
-      Navigator.pop(context, res is Map ? _t(res['mensaje']) : 'Dado de alta.');
+      var mensaje = res is Map ? _t(res['mensaje']) : 'Dado de alta.';
+      // Ficha completa (nombre, marca, almacenamiento, farmacia, vencimiento, peso y medidas)
+      try {
+        await supabase.rpc('wms_maestra_completar_ficha', params: _ficha.parametros(_t(_it['sku']),
+            (usuarioActivo?['usuario'] ?? 'APP_RF').toString(), [
+          const MapEntry('UNIDAD', 1),
+          if (ud > 1) MapEntry('DISPLAY', ud),
+          if (uc > 1) MapEntry('CAJA_MASTER', uc),
+        ]));
+        mensaje = '$mensaje Ficha completa.';
+      } catch (e) {
+        mensaje = '$mensaje OJO: la ficha no se guardó (${(e is PostgrestException ? e.message : e.toString()).replaceFirst('WMS: ', '')}).';
+      }
+      if (!mounted) return;
+      Navigator.pop(context, mensaje);
     } catch (e) {
       if (!mounted) return;
       final m = e is PostgrestException ? e.message : e.toString();
@@ -828,6 +850,11 @@ class _AltaFaltanteState extends State<_AltaFaltante> {
                 ]),
               ),
             ],
+            _ficha.seccion(alCambiar: () => setState(() {}), empaques: [
+              const MapEntry('UNIDAD', 'Unidad'),
+              if ((int.tryParse(_unDisp.text.trim()) ?? 0) > 1) MapEntry('DISPLAY', 'Display de ${_unDisp.text.trim()} u.'),
+              if ((int.tryParse(_unCaja.text.trim()) ?? 0) > 1) MapEntry('CAJA_MASTER', 'Caja master de ${_unCaja.text.trim()} u.'),
+            ]),
             const SizedBox(height: 12),
             _bloque(titulo: 'Unidad', ayuda: 'El producto suelto, como se vende.', cod: _codUni, sinCod: _uniSinCod,
                 alSinCod: (v) => _uniSinCod = v),

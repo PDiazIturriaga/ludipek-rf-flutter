@@ -24,6 +24,7 @@ class _ProductosNuevosPeruState extends State<_ProductosNuevosPeru> {
   final _txtDesc = TextEditingController();
   final _txtMarca = TextEditingController();
   final _txtFiltro = TextEditingController();
+  final _ficha = _FichaProducto();   // script 144: ficha completa del producto
 
   bool _buscando = false, _guardando = false, _cargandoLista = false;
   String _codigo = '';
@@ -48,6 +49,7 @@ class _ProductosNuevosPeruState extends State<_ProductosNuevosPeru> {
     for (final c in [_txtCodigo, _txtSku, _txtUnidades, _txtDesc, _txtMarca, _txtFiltro]) {
       c.dispose();
     }
+    _ficha.dispose();
     super.dispose();
   }
 
@@ -86,7 +88,29 @@ class _ProductosNuevosPeruState extends State<_ProductosNuevosPeru> {
       for (final c in [_txtCodigo, _txtSku, _txtUnidades, _txtDesc, _txtMarca]) {
         c.clear();
       }
+      _ficha.limpiar();
     });
+  }
+
+  /// Ficha del SKU elegido: la de la maestra si ya existe; si no, el nombre y la marca de NetSuite (lista).
+  Future<void> _prellenarFicha() async {
+    final info = _skuInfo;
+    if (info == null) {
+      setState(() => _ficha.prellenar());
+      return;
+    }
+    if (info['origen'] == 'MAESTRA') {
+      try {
+        final dynamic r = await supabase.rpc('wms_maestra_ficha', params: {'p_sku': _t(info['sku'])});
+        final m = r is Map ? Map<String, dynamic>.from(r) : <String, dynamic>{};
+        if (!mounted) return;
+        setState(() => _ficha.prellenar(descripcion: _t(m['descripcion']), marcaTxt: _t(m['marca']),
+            esFarmacia: m['es_farmacia'] as bool?, requiereVenc: m['requiere_vencimiento'] as bool?,
+            temp: m['temperatura']?.toString(), empaques: m['empaques'] as List?));
+        return;
+      } catch (_) {}
+    }
+    if (mounted) setState(() => _ficha.prellenar(descripcion: _t(info['descripcion']), marcaTxt: _t(info['marca'])));
   }
 
   Future<String?> _escanear(String titulo) =>
@@ -152,6 +176,7 @@ class _ProductosNuevosPeruState extends State<_ProductosNuevosPeru> {
           _skuNuevo = f.isEmpty;
         });
       }
+      await _prellenarFicha();
     } catch (e) {
       if (mounted) setState(() => _aviso = _error(e));
     } finally {
@@ -171,6 +196,7 @@ class _ProductosNuevosPeruState extends State<_ProductosNuevosPeru> {
       _skuInfo = {...elegido, 'origen': 'LISTA'};
       _skuNuevo = false;
     });
+    await _prellenarFicha();
   }
 
   // ---------- 3. Guardar ----------
@@ -185,8 +211,8 @@ class _ProductosNuevosPeruState extends State<_ProductosNuevosPeru> {
       falta = 'Indique cuántas unidades trae ${_empaque == 'DISPLAY' ? 'el display' : 'la caja'}.';
     } else if (_txtSku.text.trim().isEmpty) {
       falta = 'Indique a qué SKU corresponde.';
-    } else if (_skuNuevo && _txtDesc.text.trim().isEmpty) {
-      falta = 'Es un SKU nuevo: escriba su descripción.';
+    } else {
+      falta = _ficha.validar() ?? '';
     }
     if (falta.isNotEmpty) {
       setState(() => _aviso = falta);
@@ -202,13 +228,23 @@ class _ProductosNuevosPeruState extends State<_ProductosNuevosPeru> {
         'p_empaque': _empaque,
         'p_unidades': _empaque == 'UNIDAD' ? 1 : uni,
         'p_sku': _txtSku.text.trim().toUpperCase(),
-        'p_descripcion': _skuNuevo ? _txtDesc.text.trim() : null,
-        'p_marca': _skuNuevo ? _txtMarca.text.trim() : null,
+        'p_descripcion': _ficha.nombre.text.trim(),
+        'p_marca': _ficha.marca.text.trim(),
         'p_pais': 'PE',
         'p_usuario': _usuario(),
       });
       if (!mounted) return;
-      widget.notificar(res is Map ? _t(res['mensaje']) : 'Guardado.', color: Colors.green);
+      final skuGuardado = res is Map && _t(res['sku']).isNotEmpty ? _t(res['sku']) : _txtSku.text.trim().toUpperCase();
+      // Ficha completa (nombre, marca, almacenamiento, farmacia, vencimiento, peso y medidas)
+      final emp = _empaque == 'CAJA' ? 'CAJA_MASTER' : _empaque;
+      try {
+        await supabase.rpc('wms_maestra_completar_ficha',
+            params: _ficha.parametros(skuGuardado, _usuario(), [MapEntry(emp, _empaque == 'UNIDAD' ? 1 : uni)]));
+        widget.notificar('${res is Map ? _t(res['mensaje']) : 'Guardado.'} Ficha completa.', color: Colors.green);
+      } catch (e) {
+        widget.notificar('Empaque guardado, pero la ficha no: ${_error(e)}. Vuelva a escanear el código para completarla.',
+            color: Colors.orange);
+      }
       _limpiar();
       _cargarLista();
     } catch (e) {
@@ -434,23 +470,17 @@ class _ProductosNuevosPeruState extends State<_ProductosNuevosPeru> {
             ]),
           ),
         ],
-        if (_skuNuevo) ...[
-          const SizedBox(height: 8),
-          const Text('SKU nuevo (no está en la maestra ni en la lista). Complete:',
-              style: TextStyle(fontSize: 12, color: Color(0xFF92400E), fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6),
-          TextField(
-            controller: _txtDesc,
-            textCapitalization: TextCapitalization.characters,
-            decoration: const InputDecoration(labelText: 'Descripción', border: OutlineInputBorder(), isDense: true),
+        if (_skuNuevo)
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text('SKU nuevo (no está en la maestra ni en la lista): complete la ficha.',
+                style: TextStyle(fontSize: 12, color: Color(0xFF92400E), fontWeight: FontWeight.bold)),
           ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _txtMarca,
-            textCapitalization: TextCapitalization.characters,
-            decoration: const InputDecoration(labelText: 'Marca', border: OutlineInputBorder(), isDense: true),
-          ),
-        ],
+        if (info != null || _skuNuevo)
+          _ficha.seccion(alCambiar: () => setState(() {}), empaques: [
+            MapEntry(_empaque == 'CAJA' ? 'CAJA_MASTER' : (_empaque.isEmpty ? 'UNIDAD' : _empaque),
+                _empaque == 'DISPLAY' ? 'Display escaneado' : _empaque == 'CAJA' ? 'Caja escaneada' : 'Unidad escaneada'),
+          ]),
         const SizedBox(height: 16),
         SizedBox(
           width: double.infinity,

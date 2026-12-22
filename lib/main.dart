@@ -43,6 +43,7 @@ part 'src/rf_descarga_camion.dart';
 part 'src/rf_etiquetas_lpn.dart';
 part 'src/rf_conteo_ciego.dart';
 part 'src/rf_productos_nuevos.dart';
+part 'src/rf_ficha_producto.dart';
 
 // =====================================================================
 // 1. CONFIGURACIÓN DE SUPABASE Y SERVICIO DE VISIÓN IA
@@ -217,7 +218,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.22.4';
+const String kVersionApp = '2026.12.22.5';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
