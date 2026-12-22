@@ -94,8 +94,15 @@ class _ProductosNuevosPeruState extends State<_ProductosNuevosPeru> {
 
   // ---------- 1. Código del empaque ----------
   Future<void> _leerCodigo(String valor) async {
-    final cod = valor.trim().toUpperCase();
+    // QR / DataMatrix GS1: en la maestra se guarda solo el código del producto (GTIN), nunca el lote ni la fecha
+    final gs1 = leerCodigoProducto(valor);
+    final cod = gs1['codigo']!.trim().toUpperCase();
     if (cod.isEmpty) return;
+    if (gs1['gs1'] == 'SI') {
+      widget.notificar('QR GS1 leído: producto $cod'
+          '${(gs1['lote'] ?? '').isNotEmpty ? ' · lote ${gs1['lote']}' : ''}'
+          '${(gs1['vencimiento'] ?? '').isNotEmpty ? ' · vence ${gs1['vencimiento']}' : ''}', color: _morado);
+    }
     FocusScope.of(context).unfocus();
     setState(() {
       _buscando = true;

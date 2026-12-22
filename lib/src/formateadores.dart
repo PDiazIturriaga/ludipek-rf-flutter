@@ -128,68 +128,120 @@ String? normalizarFechaSql(String? fechaTexto) {
   return texto.replaceAll('/', '-').replaceAll('.', '-');
 }
 
+/// Códigos GS1 (GS1-128, DataMatrix y QR GS1 de farmacia/veterinaria) con o sin paréntesis:
+///   "(01)08713184331908(17)281000(10)A874F01"  o  "]d20108713184331908172810001 0A874F01" (con separador GS)
+/// Devuelve: gtin (14 dígitos), vencimiento (DD/MM/AAAA; día "00" = último día del mes), lote, serie, sscc,
+/// cajas (AI 37), oc (AI 400). Un EAN-13 / DUN-14 suelto NO es GS1: devuelve {}.
 Map<String, dynamic> parsearCodigoGs1128(String cadenaCruda) {
-  var s = cadenaCruda.trim().replaceFirst(RegExp(r'^\]C1'), '');
+  var s = cadenaCruda.trim().replaceFirst(RegExp(r'^\][A-Za-z]\d'), '');
   final Map<String, dynamic> resultado = {};
   if (s.isEmpty) return resultado;
 
+  String fecha(String v) {
+    final yy = int.tryParse(v.substring(0, 2)) ?? 0, mm = int.tryParse(v.substring(2, 4)) ?? 1;
+    var dd = int.tryParse(v.substring(4, 6)) ?? 0;
+    final anio = 2000 + yy;
+    if (dd == 0 && mm >= 1 && mm <= 12) dd = DateTime(anio, mm + 1, 0).day;   // "00" = fin de mes
+    return '${dd.toString().padLeft(2, '0')}/${mm.toString().padLeft(2, '0')}/$anio';
+  }
+
+  void guardar(String ai, String val) {
+    if (ai == '00' && val.length >= 18) {
+      resultado['sscc'] = val.substring(0, 18);
+    } else if ((ai == '01' || ai == '02') && val.length >= 14) {
+      resultado['gtin'] = val.substring(0, 14);
+    } else if (ai == '37') {
+      final mCant = RegExp(r'^(\d+)').firstMatch(val);
+      if (mCant != null) resultado['cajas'] = int.parse(mCant.group(1)!);
+    } else if (ai == '17' && val.length >= 6) {
+      resultado['vencimiento'] = fecha(val);
+    } else if (ai == '15' && val.length >= 6) {
+      resultado['vencimiento'] ??= fecha(val);           // "consumir preferentemente antes de"
+    } else if (ai == '11' && val.length >= 6) {
+      resultado['fabricacion'] = fecha(val);
+    } else if (ai == '10') {
+      resultado['lote'] = val.toUpperCase();
+    } else if (ai == '21') {
+      resultado['serie'] = val.toUpperCase();
+    } else if (ai == '400') {
+      resultado['oc'] = val.toUpperCase();
+    }
+  }
+
+  // 1) Con paréntesis (lo que imprime la etiqueta o devuelven algunos lectores)
   if (s.contains('(') && s.contains(')')) {
     final exp = RegExp(r'\((\d{2,4})\)(.*?)(?=\(\d{2,4}\)|$)');
     for (final match in exp.allMatches(s)) {
-      final ai = match.group(1)!;
-      final val = match.group(2)!.trim();
-      if (ai == '00' && val.length >= 18) {
-        resultado['sscc'] = val.substring(0, 18);
-      } else if ((ai == '01' || ai == '02') && val.length >= 14) {
-        resultado['gtin'] = val.substring(0, 14);
-      } else if (ai == '37') {
-        final mCant = RegExp(r'^(\d+)').firstMatch(val);
-        if (mCant != null) resultado['cajas'] = int.parse(mCant.group(1)!);
-      } else if ((ai == '15' || ai == '17') && val.length >= 6) {
-        final yy = val.substring(0, 2);
-        final mm = val.substring(2, 4);
-        var dd = val.substring(4, 6);
-        if (dd == '00') dd = '28';
-        resultado['vencimiento'] = '$dd/$mm/20$yy';
-      } else if (ai == '10') {
-        resultado['lote'] = val.toUpperCase();
-      } else if (ai == '400') {
-        resultado['oc'] = val.toUpperCase();
-      }
+      guardar(match.group(1)!, match.group(2)!.replaceAll('\x1d', '').trim());
     }
     return resultado;
   }
 
-  var restante = s;
-  while (restante.isNotEmpty) {
-    restante = restante.replaceFirst(RegExp(r'^[\x1d\s]+'), '');
-    final m00 = RegExp(r'^00(\d{18})(?:1[57](\d{6}))?(?:10([A-Za-z0-9\-_]+))?$')
-        .firstMatch(restante);
-    if (m00 != null) {
-      resultado['sscc'] = m00.group(1);
-      if (m00.group(2) != null) {
-        final v = m00.group(2)!;
-        resultado['vencimiento'] =
-            '${v.substring(4, 6)}/${v.substring(2, 4)}/20${v.substring(0, 2)}';
-      }
-      if (m00.group(3) != null) resultado['lote'] = m00.group(3)!.toUpperCase();
+  // 2) Cadena cruda: debe empezar con SSCC (00) o GTIN (01/02) y traer algo más que el GTIN solo
+  if (!RegExp(r'^(00\d{18}|0[12]\d{14}.)').hasMatch(s)) return resultado;
+  const fijos = {'00': 18, '01': 14, '02': 14, '11': 6, '12': 6, '13': 6, '15': 6, '16': 6, '17': 6, '20': 2};
+  const variables3 = {'400', '240', '241'};
+  const variables2 = {'10', '21', '22', '30', '37'};
+  var r = s;
+  while (r.isNotEmpty) {
+    r = r.replaceFirst(RegExp(r'^[\x1d\s]+'), '');
+    if (r.length < 3) break;
+    final ai3 = r.substring(0, 3), ai2 = r.substring(0, 2);
+    // Etiqueta de pallet de siempre: cantidad (37) seguida de la OC (400) sin separador
+    final m37400 = RegExp(r'^37(\d{1,4})400([A-Za-z0-9\-_]+)$').firstMatch(r);
+    if (m37400 != null) {
+      resultado['cajas'] = int.parse(m37400.group(1)!);
+      resultado['oc'] = m37400.group(2)!.toUpperCase();
       break;
     }
-
-    final m02 = RegExp(r'^0[12](\d{14})(.*)$').firstMatch(restante);
-    if (m02 != null) {
-      resultado['gtin'] = m02.group(1);
-      restante = m02.group(2)!;
-      final m37400 =
-          RegExp(r'^37(\d{1,4})400([A-Za-z0-9\-_]+)$').firstMatch(restante);
-      if (m37400 != null) {
-        resultado['cajas'] = int.parse(m37400.group(1)!);
-        resultado['oc'] = m37400.group(2)!.toUpperCase();
-        break;
-      }
-      continue;
+    if (variables3.contains(ai3)) {
+      final fin = r.indexOf('\x1d', 3);
+      guardar(ai3, fin < 0 ? r.substring(3) : r.substring(3, fin));
+      r = fin < 0 ? '' : r.substring(fin + 1);
+    } else if (fijos.containsKey(ai2)) {
+      final n = fijos[ai2]!;
+      if (r.length < 2 + n) break;
+      guardar(ai2, r.substring(2, 2 + n));
+      r = r.substring(2 + n);
+    } else if (variables2.contains(ai2)) {
+      final fin = r.indexOf('\x1d', 2);
+      guardar(ai2, fin < 0 ? r.substring(2) : r.substring(2, fin));
+      r = fin < 0 ? '' : r.substring(fin + 1);
+    } else {
+      break;
     }
-    break;
   }
   return resultado;
+}
+
+/// Lo que se escaneó, listo para buscar el producto en la maestra:
+///   · código GS1 (QR / DataMatrix / GS1-128) → el GTIN (sin el 0 de relleno: 08713184331908 → 8713184331908),
+///     más su lote y vencimiento (DD/MM/AAAA) para completarlos solos
+///   · cualquier otro código (EAN, SKU, LPN) → tal cual
+Map<String, String> leerCodigoProducto(String raw) {
+  final limpio = raw.trim();
+  final g = parsearCodigoGs1128(limpio);
+  final gtin = (g['gtin'] ?? '').toString();
+  if (gtin.length == 14) {
+    final codigo = gtin.startsWith('0') ? gtin.substring(1) : gtin;
+    return {
+      'codigo': codigo,
+      'gtin': gtin,
+      'lote': (g['lote'] ?? '').toString(),
+      'vencimiento': (g['vencimiento'] ?? '').toString(),
+      'gs1': 'SI',
+    };
+  }
+  return {'codigo': limpio.toUpperCase(), 'gtin': '', 'lote': '', 'vencimiento': '', 'gs1': ''};
+}
+
+/// Variantes de un código numérico para compararlo con la maestra (con o sin ceros a la izquierda, 13 o 14 dígitos).
+Set<String> variantesCodigo(String codigo) {
+  final c = codigo.trim().toUpperCase();
+  final out = <String>{c};
+  if (RegExp(r'^\d+$').hasMatch(c)) {
+    final sin = c.replaceFirst(RegExp(r'^0+'), '');
+    if (sin.isNotEmpty) out..add(sin)..add(sin.padLeft(13, '0'))..add(sin.padLeft(14, '0'));
+  }
+  return out;
 }

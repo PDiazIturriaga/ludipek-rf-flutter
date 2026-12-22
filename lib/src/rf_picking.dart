@@ -1719,9 +1719,22 @@ extension _RfPicking on _TerminalRfScreenState {
   }
 
   Future _procesarEscaneoFarmacia() async {
-    final rawScan = _txtScanFarmacia.text.trim().toUpperCase();
+    var rawScan = _txtScanFarmacia.text.trim().toUpperCase();
     if (rawScan.isEmpty) return;
     _txtScanFarmacia.clear();
+    // QR / DataMatrix GS1 (farmacia): se busca por su GTIN y se guarda el lote y vencimiento que trae
+    final gs1Scan = leerCodigoProducto(rawScan);
+    if (gs1Scan['gs1'] == 'SI') {
+      final cands = variantesCodigo(gs1Scan['codigo']!)..addAll(variantesCodigo(gs1Scan['gtin']!));
+      String? enMaestra;
+      for (final rawL in _lineasOvFarmacia) {
+        for (final b in ((rawL as Map)['barcodes'] as List? ?? const [])) {
+          final cb = ((b as Map)['codigo_barras'] ?? '').toString();
+          if (cands.contains(cb)) enMaestra = cb;
+        }
+      }
+      rawScan = enMaestra ?? gs1Scan['codigo']!;
+    }
 
     // OT a Concepción: la etiqueta LPN escaneada abre el pallet (el WMS ya no genera LPN solo)
     if (_ovActivaEsOt && RegExp(r'^LPN-?(CCP-?)?\d+$').hasMatch(rawScan)) {
@@ -1899,6 +1912,19 @@ extension _RfPicking on _TerminalRfScreenState {
           : 'NUEVO_MANUAL';
       final txtLoteManual = TextEditingController(text: 'S/L');
       final txtVencManual = TextEditingController();
+      // El QR GS1 trae el lote y el vencimiento: se elige ese lote, o se deja escrito en "OTRO" si el WMS no lo tiene
+      if (gs1Scan['gs1'] == 'SI' && (gs1Scan['lote'] ?? '').isNotEmpty) {
+        final loteQr = gs1Scan['lote']!.toUpperCase();
+        final coincide = lotesDisponibles.where((e) =>
+            (e as Map)['lote_venc'].toString().split(' [Rack:').first.split(' / ').first.trim().toUpperCase() == loteQr);
+        if (coincide.isNotEmpty) {
+          loteSeleccionado = (coincide.first as Map)['lote_venc'].toString();
+        } else {
+          loteSeleccionado = 'NUEVO_MANUAL';
+          txtLoteManual.text = loteQr;
+          txtVencManual.text = (gs1Scan['vencimiento'] ?? '').replaceAll('/', '-');
+        }
+      }
 
       int cantSugerida = multiplo;
       int faltante = cantSolicitada - cantPickeada;

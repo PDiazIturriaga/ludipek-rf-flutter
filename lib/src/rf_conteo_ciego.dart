@@ -85,7 +85,14 @@ class _PantallaConteoCiegoState extends State<_PantallaConteoCiego> {
   }
 
   Future<void> _buscar(String raw) async {
-    final v = raw.trim().toUpperCase();
+    // QR / DataMatrix GS1: se busca por el GTIN y se completan solos el lote y el vencimiento
+    final gs1 = leerCodigoProducto(raw);
+    final v = gs1['codigo']!.trim().toUpperCase();
+    if (gs1['gs1'] == 'SI') {
+      _txtSku.text = v;
+      if ((gs1['lote'] ?? '').isNotEmpty) _txtLote.text = gs1['lote']!;
+      if ((gs1['vencimiento'] ?? '').isNotEmpty) _txtVenc.text = gs1['vencimiento']!;
+    }
     if (v.isEmpty || _buscando || (_prod != null && v == _prod!['sku'].toString().toUpperCase())) return;
     setState(() {
       _buscando = true;
@@ -108,7 +115,10 @@ class _PantallaConteoCiegoState extends State<_PantallaConteoCiego> {
         _aviso = (r?['aviso'] ?? '').toString();
       }
     });
-    if (_prod != null) _focoLote.requestFocus();
+    if (_prod != null) {
+      // con el QR GS1 el lote ya viene: se pasa directo a la cantidad
+      (gs1['gs1'] == 'SI' && _txtLote.text.trim().isNotEmpty ? _focoCant : _focoLote).requestFocus();
+    }
   }
 
   /// Fecha DD/MM/AAAA válida (vacía también vale: sin vencimiento).
