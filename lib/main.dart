@@ -218,7 +218,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.23.1';
+const String kVersionApp = '2026.12.23.2';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';

@@ -17,9 +17,10 @@ class UpperCaseTextFormatter extends TextInputFormatter {
   }
 }
 
-/// Perú Céntrica (script 148): estante A (EA-01-01), refrigeradoras (R-01-01) y piso P1 (P1-01) son picking en todos sus niveles.
+/// Perú Céntrica (scripts 148 y 149): estante E1 (E1-01-01), refrigeradoras (R-01-01) y piso P1 (P1-01) son picking en todos sus niveles.
+/// (EA-01-01 era el nombre anterior del estante; se deja por compatibilidad.)
 bool esUbicacionPickingPeru(String codigo) =>
-    RegExp(r'^(EA-\d{2}-\d{2}|R-\d{2}-\d{2}|P1-\d{2})$').hasMatch(codigo.trim().toUpperCase());
+    RegExp(r'^(E1-\d{2}-\d{2}|EA-\d{2}-\d{2}|R-\d{2}-\d{2}|P1-\d{2})$').hasMatch(codigo.trim().toUpperCase());
 
 /// Ubicación de rack al digitar: pone solo los guiones ("A" → "A-", "A01" → "A-01-", "A0102" → "A-01-02").
 /// Otros códigos (ESTANTE-GIWI, ANDEN, MERMA…) quedan tal cual se escriben, en mayúsculas.
@@ -35,6 +36,21 @@ class UbicacionRackInputFormatter extends TextInputFormatter {
     if (mp != null) {
       final d = mp.group(2)!;
       t = 'P${mp.group(1)}${d.isNotEmpty || creciendo ? '-' : ''}$d';
+      return TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
+    }
+    // Estante E1 de Perú (script 149): "E1-0102" → "E1-01-02". Se reconoce porque después del 1 viene un guion
+    // (un rack siempre lleva 2 dígitos de columna, nunca uno solo seguido de guion): "E-1-" → "E1-".
+    if (RegExp(r'^E-1-$').hasMatch(t)) t = 'E1-';
+    final me = RegExp(r'^E1-([\d-]*)$').firstMatch(t);
+    if (me != null) {
+      final d = me.group(1)!.replaceAll('-', '');
+      if (d.length <= 4) {
+        final b = StringBuffer('E1-');
+        b.write(d.length > 2 ? d.substring(0, 2) : d);
+        if (d.length > 2 || (d.length == 2 && creciendo)) b.write('-');
+        if (d.length > 2) b.write(d.substring(2));
+        t = b.toString();
+      }
       return TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
     }
     final m = RegExp(r'^([A-Z])([\d-]*)$').firstMatch(t);
