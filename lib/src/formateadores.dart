@@ -17,6 +17,10 @@ class UpperCaseTextFormatter extends TextInputFormatter {
   }
 }
 
+/// Perú Céntrica (script 148): estante A (EA-01-01), refrigeradoras (R-01-01) y piso P1 (P1-01) son picking en todos sus niveles.
+bool esUbicacionPickingPeru(String codigo) =>
+    RegExp(r'^(EA-\d{2}-\d{2}|R-\d{2}-\d{2}|P1-\d{2})$').hasMatch(codigo.trim().toUpperCase());
+
 /// Ubicación de rack al digitar: pone solo los guiones ("A" → "A-", "A01" → "A-01-", "A0102" → "A-01-02").
 /// Otros códigos (ESTANTE-GIWI, ANDEN, MERMA…) quedan tal cual se escriben, en mayúsculas.
 class UbicacionRackInputFormatter extends TextInputFormatter {
@@ -26,6 +30,13 @@ class UbicacionRackInputFormatter extends TextInputFormatter {
     final creciendo = t.length > oldValue.text.length;
     // Letra + letra: no es rack (ej. "ES" de ESTANTE): se quita el guion que se puso después de la primera letra
     if (RegExp(r'^[A-Z]-[A-Z]').hasMatch(t)) t = t[0] + t.substring(2);
+    // Pisos de Perú (P1 … P5, script 148): "P1" → "P1-", "P101" → "P1-01" (no es un rack P)
+    final mp = RegExp(r'^P-?([1-9])-?(\d{0,2})$').firstMatch(t);
+    if (mp != null) {
+      final d = mp.group(2)!;
+      t = 'P${mp.group(1)}${d.isNotEmpty || creciendo ? '-' : ''}$d';
+      return TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
+    }
     final m = RegExp(r'^([A-Z])([\d-]*)$').firstMatch(t);
     if (m != null) {
       final d = m.group(2)!.replaceAll('-', '');

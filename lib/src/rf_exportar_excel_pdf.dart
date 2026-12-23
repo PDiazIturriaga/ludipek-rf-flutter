@@ -60,7 +60,7 @@ extension _RfExportarExcelPdf on _TerminalRfScreenState {
     String tipoUbic(String u) {
       final c = u.toUpperCase().trim();
       if (RegExp(r'^(MK|ME|BE)-\d{2}-\d{2}$').hasMatch(c) || c.startsWith('ZONA-')) return 'ARENA';
-      if (RegExp(r'^[A-Z]-\d{2}-01$').hasMatch(c)) return 'PICKING';
+      if (RegExp(r'^[A-Z]-\d{2}-01$').hasMatch(c) || esUbicacionPickingPeru(c)) return 'PICKING';
       return 'RESERVA';
     }
     String grupoRes(String r) =>

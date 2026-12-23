@@ -170,7 +170,7 @@ extension _RfBase on _TerminalRfScreenState {
   // FARMACIA (script 37) y ESTANTE-GIWI (script 41, provisorio): zonas únicas que también son picking
   bool _esUbicacionPicking(String u) {
     final x = u.trim().toUpperCase();
-    return x == 'FARMACIA' || x == 'ESTANTE-GIWI' || RegExp(r'^[A-Z]-\d{2}-01$').hasMatch(x);
+    return x == 'FARMACIA' || x == 'ESTANTE-GIWI' || RegExp(r'^[A-Z]-\d{2}-01$').hasMatch(x) || esUbicacionPickingPeru(x);
   }
 
   /// ¿[u] es picking para un SKU cuyo picking asignado es [fija]? Si el SKU pickea en una zona

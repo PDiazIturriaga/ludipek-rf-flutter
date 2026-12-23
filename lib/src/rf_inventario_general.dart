@@ -110,7 +110,7 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
   }
 
   String _tipoPorCodigo(String c, {String piso = 'OTRAS'}) {
-    if (RegExp(r'^[A-Z]-\d{2}-01$').hasMatch(c) || c == 'FARMACIA' || c == 'ESTANTE-GIWI') return 'PICKING';
+    if (RegExp(r'^[A-Z]-\d{2}-01$').hasMatch(c) || c == 'FARMACIA' || c == 'ESTANTE-GIWI' || esUbicacionPickingPeru(c)) return 'PICKING';
     if (RegExp(r'^[A-Z]-\d{2}-\d{2}$').hasMatch(c)) return 'ALTURA';
     return piso;
   }
