@@ -1139,6 +1139,9 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
     setState(() {
       _pasoAlmacenamiento = 1;
       _txtPutLpn.clear();
+      _lpnsExtraAlmacenamiento = [];
+      _txtPutLpnExtra.clear();
+      _sumarLpnsArena = false;
       _lineasLpnAlmacenamiento = [];
       _origenLpnAlmacenamiento = 'ANDEN_TRANSITO';
       _idsOrigenAlmacenamiento = [];
@@ -1148,6 +1151,212 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
         _msjUbiPutaway = 'Escanee o digite (Ej: C01N1)';
       }
     });
+  }
+
+  // ===================================================================
+  // ARENA EN COLUMNAS: varios LPN a una misma columna (MK, BE, ME)
+  // Cada LPN se almacena con wms_almacenar_lpn (su propia transacción y kardex);
+  // el servidor sigue controlando la capacidad de la columna (16 en MK, 20 en BE).
+  // ===================================================================
+  bool _esUbicacionArenaRf(String u) => RegExp(r'^(MK|BE|ME)-\d{2}-\d{2}$').hasMatch(u.trim().toUpperCase());
+
+  int _enteroRf(dynamic v) => (num.tryParse('${v ?? 0}') ?? 0).toInt();
+
+  Future<void> _escanearLpnExtraArena() async {
+    final cod = await showDialog<String>(
+      context: context,
+      builder: (_) => const _DialogoEscanerVivo(titulo: 'Sumar otro LPN a la columna'),
+    );
+    if (cod != null && cod.trim().isNotEmpty) {
+      _txtPutLpnExtra.text = cod.trim().toUpperCase();
+      await _agregarLpnExtraArena();
+    }
+  }
+
+  Future<void> _agregarLpnExtraArena() async {
+    var lpn = _txtPutLpnExtra.text.trim().toUpperCase();
+    if (lpn.isEmpty) {
+      _notificar('Escanee o digite el LPN que va a la misma columna.', color: const Color(0xFFD97706));
+      return;
+    }
+    if (lpn.length == 18 && RegExp(r'^\d+$').hasMatch(lpn)) lpn = 'SSCC-$lpn';
+    final principal = _txtPutLpn.text.trim().toUpperCase();
+    if (lpn == principal || _lpnsExtraAlmacenamiento.any((x) => x['lpn'] == lpn)) {
+      _notificar('El LPN $lpn ya está en la lista.', color: const Color(0xFFD97706));
+      setState(() => _txtPutLpnExtra.clear());
+      return;
+    }
+    if (_validandoLpnExtra) return;
+    setState(() => _validandoLpnExtra = true);
+    try {
+      final dynamic res = await rpcLectura('wms_consultar_lpn', {'p_bodega': bodegaActiva, 'p_lpn': lpn});
+      final info = Map<String, dynamic>.from(res as Map);
+      final estado = (info['estado'] ?? '').toString();
+      if (estado != 'EN_RACK' && estado != 'EN_ANDEN') {
+        _notificar((info['mensaje'] ?? 'El LPN $lpn no se puede almacenar.').toString(), color: const Color(0xFFDC2626));
+        return;
+      }
+      final lineas = ((info['lineas'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      var cajas = 0;
+      var unid = 0;
+      final skus = <String>{};
+      for (final l in lineas) {
+        cajas += _enteroRf(l['cajas']);
+        unid += _enteroRf(l['unidades_totales']);
+        skus.add((l['sku'] ?? '').toString());
+      }
+      setState(() {
+        _lpnsExtraAlmacenamiento = [
+          ..._lpnsExtraAlmacenamiento,
+          {'lpn': lpn, 'cajas': cajas, 'unidades': unid, 'skus': skus.join(', '), 'origen': (info['origen'] ?? 'ANDEN').toString()},
+        ];
+        _txtPutLpnExtra.clear();
+      });
+      _notificar('LPN $lpn sumado · ${_lpnsExtraAlmacenamiento.length + 1} pallets para la misma columna.',
+          color: const Color(0xFF047857));
+    } catch (ex) {
+      _notificar('Error validando LPN: ${_mensajeError(ex)}', color: const Color(0xFFDC2626));
+    } finally {
+      if (mounted) setState(() => _validandoLpnExtra = false);
+    }
+  }
+
+  /// Almacena el LPN principal y los sumados en la misma columna, uno por uno, y muestra el resultado de cada uno.
+  Future<void> _confirmarVariosLpnArena(String ubi) async {
+    final lpns = <String>[
+      _txtPutLpn.text.trim().toUpperCase(),
+      ..._lpnsExtraAlmacenamiento.map((x) => (x['lpn'] ?? '').toString()),
+    ].where((x) => x.isNotEmpty).toList();
+    final ok = <String>[];
+    final fallos = <String>[];
+    var unid = 0;
+    for (final l in lpns) {
+      try {
+        final dynamic res = await supabase.rpc('wms_almacenar_lpn', params: {
+          'p_bodega': bodegaActiva,
+          'p_lpn': l,
+          'p_ubicacion_destino': ubi,
+          'p_usuario': _usuarioRf(),
+        });
+        ok.add(l);
+        unid += _enteroRf(Map<String, dynamic>.from(res as Map)['unidades']);
+      } catch (ex) {
+        fallos.add('$l: ${_mensajeError(ex)}');
+      }
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(ok.isEmpty ? 'No se almacenó ningún LPN' : 'Columna $ubi',
+            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (ok.isNotEmpty)
+                Text('${ok.length} de ${lpns.length} LPN almacenados en $ubi · $unid UN',
+                    style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF047857))),
+              if (fallos.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                const Text('No se almacenaron (escanéelos de nuevo en otra columna):',
+                    style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFDC2626))),
+                const SizedBox(height: 4),
+                ...fallos.map((f) => Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text('• $f', style: const TextStyle(fontSize: 12)),
+                    )),
+              ],
+            ],
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('ENTENDIDO'))],
+      ),
+    );
+    _reiniciarPasoAlmacenamiento(mantenerUbicacion: false);
+    _cargarMisAlmacenamientos();
+  }
+
+  /// Tarjeta para juntar varios LPN de arena antes de escanear la columna.
+  Widget _tarjetaLpnsArena(String lpnActual, int unidPrincipal) {
+    final totalUnid = unidPrincipal + _lpnsExtraAlmacenamiento.fold<int>(0, (s, x) => s + _enteroRf(x['unidades']));
+    final nPallets = 1 + _lpnsExtraAlmacenamiento.length;
+    Widget fila(String lpn, String detalle, {VoidCallback? quitar}) => Container(
+          margin: const EdgeInsets.only(bottom: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: const Color(0xFFE7D3B5))),
+          child: Row(children: [
+            const Icon(Icons.inventory_2_outlined, size: 16, color: Color(0xFF92400E)),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(lpn, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFF0F172A))),
+                Text(detalle, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 10.5, color: Color(0xFF475569))),
+              ]),
+            ),
+            if (quitar != null)
+              IconButton(
+                tooltip: 'Quitar de la lista',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.close_rounded, size: 18, color: Color(0xFFDC2626)),
+                onPressed: quitar,
+              ),
+          ]),
+        );
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBF2),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFD4A373)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('VARIOS LPN A UNA COLUMNA DE ARENA',
+              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, color: Color(0xFF92400E))),
+          const SizedBox(height: 2),
+          const Text('Escanee los otros pallets y después la columna (MK, BE o ME). Se guardan todos juntos.',
+              style: TextStyle(fontSize: 11, color: Color(0xFF475569))),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _txtPutLpnExtra,
+            textCapitalization: TextCapitalization.characters,
+            inputFormatters: [UpperCaseTextFormatter()],
+            onSubmitted: (_) => _agregarLpnExtraArena(),
+            decoration: InputDecoration(
+              isDense: true,
+              labelText: 'Otro LPN para la misma columna',
+              prefixIcon: const Icon(Icons.add_rounded),
+              suffixIcon: _validandoLpnExtra
+                  ? const Padding(padding: EdgeInsets.all(12),
+                      child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
+                  : IconButton(
+                      tooltip: 'Escanear LPN con cámara',
+                      icon: const Icon(Icons.camera_alt_rounded, color: Color(0xFF92400E)),
+                      onPressed: _escanearLpnExtraArena,
+                    ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          fila(lpnActual, 'Primer pallet · $unidPrincipal UN'),
+          ..._lpnsExtraAlmacenamiento.map((x) => fila(
+                (x['lpn'] ?? '').toString(),
+                '${x['skus']} · ${x['cajas']} Cj · ${x['unidades']} UN',
+                quitar: () => setState(() => _lpnsExtraAlmacenamiento =
+                    _lpnsExtraAlmacenamiento.where((y) => y['lpn'] != x['lpn']).toList()),
+              )),
+          const SizedBox(height: 2),
+          Text('$nPallets pallet(s) · $totalUnid UN',
+              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12, color: Color(0xFF0F172A))),
+        ],
+      ),
+    );
   }
 
   // ===================================================================

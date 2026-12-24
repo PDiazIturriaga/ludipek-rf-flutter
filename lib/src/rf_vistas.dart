@@ -637,6 +637,20 @@ extension _RfVistas on _TerminalRfScreenState {
                     ],
                   ),
                 ),
+                // Arena en columnas: juntar varios LPN para la misma columna (MK, BE, ME)
+                if (_sumarLpnsArena || _lpnsExtraAlmacenamiento.isNotEmpty ||
+                    _esUbicacionArenaRf(_normalizarRackOCodigo(_txtPutUbi.text)))
+                  _tarjetaLpnsArena(lpnActual, totalUnidLpn)
+                else
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => setState(() => _sumarLpnsArena = true),
+                      icon: const Icon(Icons.add_rounded, size: 16, color: Color(0xFF92400E)),
+                      label: const Text('SUMAR MÁS LPN (ARENA EN COLUMNA)',
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF92400E))),
+                    ),
+                  ),
                 if (_origenLpnAlmacenamiento == 'ANDEN_TRANSITO' &&
                     _lineasLpnAlmacenamiento.map((l) => l['sku']).toSet().length > 1) ...[
                   SizedBox(
@@ -739,6 +753,24 @@ extension _RfVistas on _TerminalRfScreenState {
                               return;
                             }
 
+                            // Varios LPN juntos: solo a una columna de arena
+                            if (_lpnsExtraAlmacenamiento.isNotEmpty) {
+                              if (!_esUbicacionArenaRf(ubi)) {
+                                _notificar('Varios LPN juntos solo van a una columna de arena (MK, BE o ME). '
+                                    '$ubi recibe un pallet: quite los LPN sumados o escanee una columna.',
+                                    color: const Color(0xFFDC2626));
+                                return;
+                              }
+                              if (_confirmandoPutaway) return;
+                              setState(() => _confirmandoPutaway = true);
+                              try {
+                                await _confirmarVariosLpnArena(ubi);
+                              } finally {
+                                if (mounted) setState(() => _confirmandoPutaway = false);
+                              }
+                              return;
+                            }
+
                             if (_confirmandoPutaway) return;
                             setState(() => _confirmandoPutaway = true);
                             try {
@@ -764,7 +796,11 @@ extension _RfVistas on _TerminalRfScreenState {
                             }
                           },
                           icon: const Icon(Icons.warehouse_outlined),
-                          label: const Text('CONFIRMAR EN RACK', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                          label: Text(
+                              _lpnsExtraAlmacenamiento.isEmpty
+                                  ? 'CONFIRMAR EN RACK'
+                                  : 'CONFIRMAR ${_lpnsExtraAlmacenamiento.length + 1} LPN EN COLUMNA',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                         ),
                       ),
                     ),
@@ -778,6 +814,11 @@ extension _RfVistas on _TerminalRfScreenState {
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                         ),
                         onPressed: () async {
+                          if (_lpnsExtraAlmacenamiento.isNotEmpty) {
+                            _notificar('Merma va de a un LPN: quite los LPN sumados para la columna.',
+                                color: const Color(0xFFD97706));
+                            return;
+                          }
                           if (_confirmandoPutaway) return;
                           setState(() => _confirmandoPutaway = true);
                           try {

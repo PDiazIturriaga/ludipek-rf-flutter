@@ -218,7 +218,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.24.1';
+const String kVersionApp = '2026.12.24.2';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -473,6 +473,11 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   bool _validandoLpnAlmacenamiento = false;
   final TextEditingController _txtPutLpn = TextEditingController();
   final TextEditingController _txtPutUbi = TextEditingController();
+  // Arena en columnas (MK, BE, ME): varios LPN a la misma columna en una sola confirmación
+  final TextEditingController _txtPutLpnExtra = TextEditingController();
+  List<Map<String, dynamic>> _lpnsExtraAlmacenamiento = [];
+  bool _sumarLpnsArena = false;
+  bool _validandoLpnExtra = false;
   String _detalleLpnPut = 'Seleccione o escanee un LPN para verificar contenido.';
   Color _colorBordeUbiPutaway = const Color(0xFFCBD5E1);
   String _msjUbiPutaway = 'Escanee o digite (Ej: C01N1)';
