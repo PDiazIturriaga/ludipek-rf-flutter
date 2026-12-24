@@ -44,6 +44,7 @@ part 'src/rf_etiquetas_lpn.dart';
 part 'src/rf_conteo_ciego.dart';
 part 'src/rf_productos_nuevos.dart';
 part 'src/rf_ficha_producto.dart';
+part 'src/rf_devoluciones.dart';
 
 // =====================================================================
 // 1. CONFIGURACIÓN DE SUPABASE Y SERVICIO DE VISIÓN IA
@@ -218,7 +219,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.24.2';
+const String kVersionApp = '2026.12.24.3';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -628,6 +629,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     20: ['RF_PICKING'],
     21: ['RF_PUTAWAY', 'RF_INVENTARIO', 'RF_RECEPCION'],
     22: ['RF_INVENTARIO'],
+    23: ['RF_RECEPCION'],
   };
 
 
@@ -643,6 +645,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     1,  // Almacenamiento: ubicar pallets recibidos y desconsolidar pallets mixtos (APP_ALMACENAMIENTO)
     16, // Inventario general: el inventario de Concepción ajusta el stock real del WMS (APP_INVENTARIO_GENERAL, script 104)
     21, // Etiquetas LPN: reimprimir la etiqueta de un pallet (APP_ETIQUETAS_LPN, script 122)
+    23, // Devoluciones y rechazos: cuarentena en ZONA-DEV y clase A/B/C (APP_DEVOLUCIONES, script 154)
     // 0, // Recepción en andén (APP_RECEPCION): quitar las // para habilitarla
   };
 
@@ -671,6 +674,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     20: 'APP_REVISION_OT',
     21: 'APP_ETIQUETAS_LPN',
     22: 'APP_PRODUCTOS_NUEVOS',
+    23: 'APP_DEVOLUCIONES',
   };
 
 

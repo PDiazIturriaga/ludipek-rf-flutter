@@ -276,6 +276,13 @@ extension _RfConsultaUniversal on _TerminalRfScreenState {
             selected: _tabActual == 22,
             onTap: () => _abrirModulo(22, desdeDrawer: true),
           ),
+          if (_tienePermisoModulo(23))
+          ListTile(
+            leading: const Icon(Icons.assignment_return_rounded, color: Color(0xFFB45309)),
+            title: const Text('Devoluciones', style: TextStyle(fontWeight: FontWeight.bold)),
+            selected: _tabActual == 23,
+            onTap: () => _abrirModulo(23, desdeDrawer: true),
+          ),
           if (_tienePermisoModulo(15))
           ListTile(
             leading: const Icon(Icons.stacked_bar_chart_rounded, color: Color(0xFF1E40AF)),
@@ -373,6 +380,7 @@ extension _RfConsultaUniversal on _TerminalRfScreenState {
       case 20: return _construirVistaRevisionOt();
       case 21: return _EtiquetasLpn(notificar: _notificar, mensajeError: _mensajeError);
       case 22: return _ProductosNuevosPeru(notificar: _notificar, mensajeError: _mensajeError);
+      case 23: return _DevolucionesRf(notificar: _notificar, mensajeError: _mensajeError);   // script 154
       case 18: return _construirVistaPeru();
       case 19: return _construirVistaPeru();
       default: return _construirMenuCentral();

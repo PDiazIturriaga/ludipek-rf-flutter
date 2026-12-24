@@ -18,6 +18,7 @@ extension _RfVistas on _TerminalRfScreenState {
       {'indice': 19, 'titulo': 'INVENTARIO CONCEPCIÓN', 'subtitulo': 'Conteo ciego por zona de piso y mini rack', 'icono': Icons.inventory_rounded, 'color': const Color(0xFFB91C1C), 'fondo': const Color(0xFFFEE2E2)},
       if (_esBodegaConcepcion)
         {'indice': 10, 'titulo': 'RECIBIR TRASLADOS DE SANTIAGO', 'subtitulo': 'OT-CCP: escanear pallets, revisar y recibir', 'icono': Icons.local_shipping_rounded, 'color': const Color(0xFF0F766E), 'fondo': const Color(0xFFCCFBF1)},
+      {'indice': 23, 'titulo': 'DEVOLUCIONES Y RECHAZOS', 'subtitulo': 'Factura rechazada o devolución: cuarentena, checklist y clase A/B/C', 'icono': Icons.assignment_return_rounded, 'color': const Color(0xFFB45309), 'fondo': const Color(0xFFFFFBEB)},
       {'indice': 0, 'titulo': 'RECEPCIÓN EN ANDÉN', 'subtitulo': 'OC, Lectura GS1, Descuento Cajas y LPN', 'icono': Icons.inventory_2_rounded, 'color': const Color(0xFF1D4ED8), 'fondo': const Color(0xFFEFF6FF)},
       {'indice': 1, 'titulo': 'ALMACENAMIENTO', 'subtitulo': 'Paso 1: Escanear LPN -> Paso 2: Escanear Ubicación', 'icono': Icons.warehouse_rounded, 'color': const Color(0xFF047857), 'fondo': const Color(0xFFECFDF5)},
       {'indice': 2, 'titulo': 'MOVIMIENTO A PICKING (FEFO)', 'subtitulo': 'Sugerencia automática por fecha más próxima a vencer', 'icono': Icons.move_down_rounded, 'color': const Color(0xFF0D9488), 'fondo': const Color(0xFFF0FDFA)},
