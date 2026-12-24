@@ -317,7 +317,7 @@ class _LoginScreenLudipekState extends State<LoginScreenLudipek> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(Icons.pets_rounded, size: 80, color: isDark ? Colors.white : const Color(0xFF1D4ED8)),
-                Text('Versión $kVersionApp', style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
+                Text('Versión $kVersionApp', style: const TextStyle(fontSize: 11, color: Color(0xFF475569))),   // antes gris claro 2,4:1
                 const SizedBox(height: 16),
                 Text(
                   'INICIAR SESIÓN',
@@ -338,12 +338,13 @@ class _LoginScreenLudipekState extends State<LoginScreenLudipek> {
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String>(
                   value: _bodegaSeleccionada,
+                  isExpanded: true,   // el texto largo se corta con "…" en vez de quedar bajo la flecha
                   decoration: const InputDecoration(
                     labelText: 'Seleccionar Bodega a Operar',
                     prefixIcon: Icon(Icons.warehouse_rounded, color: Color(0xFF1D4ED8)),
                   ),
                   items: const [
-                    DropdownMenuItem(value: 'Bodega Santiago', child: Text('BODEGA SANTIAGO (CD CENTRAL)')),
+                    DropdownMenuItem(value: 'Bodega Santiago', child: Text('BODEGA SANTIAGO (CD CENTRAL)', overflow: TextOverflow.ellipsis)),
                     DropdownMenuItem(value: 'Bodega Concepcion', child: Text('BODEGA CONCEPCIÓN (CCP)')),
                     DropdownMenuItem(value: 'Bodega Peru Centrica', child: Text('PERÚ · CÉNTRICA')),
                     DropdownMenuItem(value: 'Bodega Peru Trujillo', child: Text('PERÚ · TRUJILLO')),
