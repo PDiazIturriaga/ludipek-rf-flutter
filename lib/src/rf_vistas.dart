@@ -638,7 +638,7 @@ extension _RfVistas on _TerminalRfScreenState {
                     ],
                   ),
                 ),
-                // Arena en columnas: juntar varios LPN para la misma columna (MK, BE, ME)
+                // Arena por sector: juntar varios LPN para la misma zona (MK, BE, ME)
                 if (_sumarLpnsArena || _lpnsExtraAlmacenamiento.isNotEmpty ||
                     _esUbicacionArenaRf(_normalizarRackOCodigo(_txtPutUbi.text)))
                   _tarjetaLpnsArena(lpnActual, totalUnidLpn)
@@ -648,7 +648,7 @@ extension _RfVistas on _TerminalRfScreenState {
                     child: TextButton.icon(
                       onPressed: () => setState(() => _sumarLpnsArena = true),
                       icon: const Icon(Icons.add_rounded, size: 16, color: Color(0xFF92400E)),
-                      label: const Text('SUMAR MÁS LPN (ARENA EN COLUMNA)',
+                      label: const Text('SUMAR MÁS LPN (ZONA DE ARENA)',
                           style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF92400E))),
                     ),
                   ),
@@ -754,11 +754,11 @@ extension _RfVistas on _TerminalRfScreenState {
                               return;
                             }
 
-                            // Varios LPN juntos: solo a una columna de arena
+                            // Varios LPN juntos: solo a una zona de arena
                             if (_lpnsExtraAlmacenamiento.isNotEmpty) {
                               if (!_esUbicacionArenaRf(ubi)) {
-                                _notificar('Varios LPN juntos solo van a una columna de arena (MK, BE o ME). '
-                                    '$ubi recibe un pallet: quite los LPN sumados o escanee una columna.',
+                                _notificar('Varios LPN juntos solo van a una zona de arena (MK, BE o ME). '
+                                    '$ubi recibe un pallet: quite los LPN sumados o escanee una zona de arena.',
                                     color: const Color(0xFFDC2626));
                                 return;
                               }
@@ -800,7 +800,7 @@ extension _RfVistas on _TerminalRfScreenState {
                           label: Text(
                               _lpnsExtraAlmacenamiento.isEmpty
                                   ? 'CONFIRMAR EN RACK'
-                                  : 'CONFIRMAR ${_lpnsExtraAlmacenamiento.length + 1} LPN EN COLUMNA',
+                                  : 'CONFIRMAR ${_lpnsExtraAlmacenamiento.length + 1} LPN EN LA ZONA',
                               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                         ),
                       ),
@@ -816,7 +816,7 @@ extension _RfVistas on _TerminalRfScreenState {
                         ),
                         onPressed: () async {
                           if (_lpnsExtraAlmacenamiento.isNotEmpty) {
-                            _notificar('Merma va de a un LPN: quite los LPN sumados para la columna.',
+                            _notificar('Merma va de a un LPN: quite los LPN sumados para la zona.',
                                 color: const Color(0xFFD97706));
                             return;
                           }

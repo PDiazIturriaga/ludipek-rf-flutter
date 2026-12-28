@@ -1154,9 +1154,9 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
   }
 
   // ===================================================================
-  // ARENA EN COLUMNAS: varios LPN a una misma columna (MK, BE, ME)
+  // ARENA POR SECTOR (script 156): varios LPN a una misma zona de arena (MK, BE, ME)
   // Cada LPN se almacena con wms_almacenar_lpn (su propia transacción y kardex);
-  // el servidor sigue controlando la capacidad de la columna (16 en MK, 20 en BE).
+  // el servidor sigue controlando la capacidad del sector (MK 80/96, BE 200 pallets).
   // ===================================================================
   bool _esUbicacionArenaRf(String u) => RegExp(r'^(MK|BE|ME)-\d{2}-\d{2}$').hasMatch(u.trim().toUpperCase());
 
@@ -1165,7 +1165,7 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
   Future<void> _escanearLpnExtraArena() async {
     final cod = await showDialog<String>(
       context: context,
-      builder: (_) => const _DialogoEscanerVivo(titulo: 'Sumar otro LPN a la columna'),
+      builder: (_) => const _DialogoEscanerVivo(titulo: 'Sumar otro LPN a la zona'),
     );
     if (cod != null && cod.trim().isNotEmpty) {
       _txtPutLpnExtra.text = cod.trim().toUpperCase();
@@ -1176,7 +1176,7 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
   Future<void> _agregarLpnExtraArena() async {
     var lpn = _txtPutLpnExtra.text.trim().toUpperCase();
     if (lpn.isEmpty) {
-      _notificar('Escanee o digite el LPN que va a la misma columna.', color: const Color(0xFFD97706));
+      _notificar('Escanee o digite el LPN que va a la misma zona.', color: const Color(0xFFD97706));
       return;
     }
     if (lpn.length == 18 && RegExp(r'^\d+$').hasMatch(lpn)) lpn = 'SSCC-$lpn';
@@ -1212,7 +1212,7 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
         ];
         _txtPutLpnExtra.clear();
       });
-      _notificar('LPN $lpn sumado · ${_lpnsExtraAlmacenamiento.length + 1} pallets para la misma columna.',
+      _notificar('LPN $lpn sumado · ${_lpnsExtraAlmacenamiento.length + 1} pallets para la misma zona.',
           color: const Color(0xFF047857));
     } catch (ex) {
       _notificar('Error validando LPN: ${_mensajeError(ex)}', color: const Color(0xFFDC2626));
@@ -1221,7 +1221,7 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
     }
   }
 
-  /// Almacena el LPN principal y los sumados en la misma columna, uno por uno, y muestra el resultado de cada uno.
+  /// Almacena el LPN principal y los sumados en la misma zona, uno por uno, y muestra el resultado de cada uno.
   Future<void> _confirmarVariosLpnArena(String ubi) async {
     final lpns = <String>[
       _txtPutLpn.text.trim().toUpperCase(),
@@ -1248,7 +1248,7 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(ok.isEmpty ? 'No se almacenó ningún LPN' : 'Columna $ubi',
+        title: Text(ok.isEmpty ? 'No se almacenó ningún LPN' : 'Zona $ubi',
             style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
         content: SingleChildScrollView(
           child: Column(
@@ -1260,7 +1260,7 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
                     style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF047857))),
               if (fallos.isNotEmpty) ...[
                 const SizedBox(height: 10),
-                const Text('No se almacenaron (escanéelos de nuevo en otra columna):',
+                const Text('No se almacenaron (escanéelos de nuevo en otra zona):',
                     style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFDC2626))),
                 const SizedBox(height: 4),
                 ...fallos.map((f) => Padding(
@@ -1278,7 +1278,7 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
     _cargarMisAlmacenamientos();
   }
 
-  /// Tarjeta para juntar varios LPN de arena antes de escanear la columna.
+  /// Tarjeta para juntar varios LPN de arena antes de escanear la zona.
   Widget _tarjetaLpnsArena(String lpnActual, int unidPrincipal) {
     final totalUnid = unidPrincipal + _lpnsExtraAlmacenamiento.fold<int>(0, (s, x) => s + _enteroRf(x['unidades']));
     final nPallets = 1 + _lpnsExtraAlmacenamiento.length;
@@ -1318,10 +1318,10 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('VARIOS LPN A UNA COLUMNA DE ARENA',
+          const Text('VARIOS LPN A UNA ZONA DE ARENA',
               style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, color: Color(0xFF92400E))),
           const SizedBox(height: 2),
-          const Text('Escanee los otros pallets y después la columna (MK, BE o ME). Se guardan todos juntos.',
+          const Text('Escanee los otros pallets y después la zona (MK-01-01, MK-02-01, BE-01-01, BE-02-01 o ME). Se guardan todos juntos.',
               style: TextStyle(fontSize: 11, color: Color(0xFF475569))),
           const SizedBox(height: 8),
           TextField(
@@ -1331,7 +1331,7 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
             onSubmitted: (_) => _agregarLpnExtraArena(),
             decoration: InputDecoration(
               isDense: true,
-              labelText: 'Otro LPN para la misma columna',
+              labelText: 'Otro LPN para la misma zona',
               prefixIcon: const Icon(Icons.add_rounded),
               suffixIcon: _validandoLpnExtra
                   ? const Padding(padding: EdgeInsets.all(12),

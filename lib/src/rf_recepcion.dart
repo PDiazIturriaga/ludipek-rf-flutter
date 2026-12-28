@@ -129,8 +129,8 @@ extension _RfRecepcion on _TerminalRfScreenState {
       return '${matchMixto.group(1)}-${matchMixto.group(2)}-${matchMixto.group(3)}';
     }
 
-    // Arena: "BE0312", "BE 03 12" -> "BE-03-12"
-    final matchArena = RegExp(r'^(MK|ME|BE)[\s\-_\.]*(\d{2})[\s\-_\.]*(\d{2})$').firstMatch(s);
+    // Arena y Temuco (script 155): "BE0312", "AL 01 14", "EI0204" -> "BE-03-12", "AL-01-14", "EI-02-04"
+    final matchArena = RegExp(r'^([A-Z]{2})[\s\-_\.]*(\d{2})[\s\-_\.]*(\d{2})$').firstMatch(s);
     if (matchArena != null) {
       return '${matchArena.group(1)}-${matchArena.group(2)}-${matchArena.group(3)}';
     }

@@ -99,6 +99,10 @@ extension _RfConsultaUniversal on _TerminalRfScreenState {
                     child: Text('Perú · Trujillo', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                   ),
                   DropdownMenuItem(
+                    value: 'Bodega Temuco',
+                    child: Text('Bodega Temuco', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  ),
+                  DropdownMenuItem(
                     value: 'Bodega Peru',
                     child: Text('Bodega Perú', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                   ),

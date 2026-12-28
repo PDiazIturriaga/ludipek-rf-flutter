@@ -104,6 +104,22 @@ class UbicacionInputFormatter extends TextInputFormatter {
     }
 
     String text = newValue.text.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    // Códigos con 2 letras (arena MK/BE/ME, Temuco AL-01-14, EI-02-04): guion tras las letras y cada 2 dígitos.
+    final dosLetras = RegExp(r'^([A-Z]{2})(\d+)$').firstMatch(text);
+    if (dosLetras != null) {
+      final dig = dosLetras.group(2)!;
+      final partes = <String>[dosLetras.group(1)!];
+      for (var i = 0; i < dig.length && partes.length < 3; i += 2) {
+        partes.add(i + 2 <= dig.length ? dig.substring(i, i + 2) : dig.substring(i));
+      }
+      final f = partes.join('-');
+      return TextEditingValue(text: f, selection: TextSelection.collapsed(offset: f.length));
+    }
+    if (RegExp(r'^[A-Z]{2}').hasMatch(text)) {
+      // Letras sin números todavía (o ZONA-…, ESTANTE-GIWI): se deja como lo escribe
+      final t = newValue.text.toUpperCase();
+      return TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
+    }
     final buffer = StringBuffer();
     for (int i = 0; i < text.length; i++) {
       buffer.write(text[i]);
