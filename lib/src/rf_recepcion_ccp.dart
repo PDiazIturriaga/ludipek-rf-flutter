@@ -1,5 +1,5 @@
 // ignore_for_file: invalid_use_of_protected_member
-// Módulo 10: recepción de traslados en Concepción.
+// Módulo 10: recepción de traslados en Concepción (OT-CCP) y en Temuco (OT-ZCO, script 159).
 // Parte de main.dart: métodos de la pantalla principal (_TerminalRfScreenState) movidos tal cual.
 // Los datos (campos) de este módulo siguen declarados en main.dart.
 part of '../main.dart';
@@ -10,6 +10,10 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
   // Paso 0: OT en camino · Paso 1: pallets de la OT · Paso 2: revisar un pallet
   // ===================================================================
   bool get _esBodegaConcepcion => bodegaActiva.toUpperCase().replaceAll('Ó', 'O').contains('CONCEPCION');
+  bool get _esBodegaTemuco => bodegaActiva.toUpperCase().contains('TEMUCO');
+  // Concepción recibe sus OT-CCP y Temuco sus OT-ZCO (script 159), con este mismo módulo
+  bool get _recibeTraslados => _esBodegaConcepcion || _esBodegaTemuco;
+  String get _destinoTraslado => _esBodegaTemuco ? 'Temuco' : 'Concepción';
 
   int _aEntero(dynamic v) => v is num ? v.toInt() : (int.tryParse('${v ?? ''}') ?? 0);
 
@@ -32,10 +36,16 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
       ((p['lineas'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)));
 
   Future<void> _cargarTrasladosCcp() async {
-    if (!_esBodegaConcepcion) return;
+    if (!_recibeTraslados) return;
     setState(() => _cargandoTraslados = true);
     try {
-      final res = await rpcLectura('wms_traslados_ccp', {'p_solo_abiertos': true});
+      dynamic res;
+      try {   // script 159: bandeja de la bodega que recibe (Concepción u OT-ZCO de Temuco)
+        res = await rpcLectura('wms_traslados_destino', {'p_bodega': bodegaActiva, 'p_solo_abiertos': true});
+      } catch (e) {
+        if (_esBodegaTemuco) rethrow;   // sin el script 159 Temuco no tiene bandeja
+        res = await rpcLectura('wms_traslados_ccp', {'p_solo_abiertos': true});
+      }
       final lista = List<Map<String, dynamic>>.from((res as List).map((e) => Map<String, dynamic>.from(e as Map)));
       if (mounted) setState(() => _trasladosCcp = lista);
     } catch (e) {
@@ -221,8 +231,8 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
               onPressed: () => setD(() => agregarExtra()),
             ),
             if (extras.isNotEmpty)
-              const Text('Arriba: el primer lote y sus cajas. Cada lote queda como stock aparte en Concepción.',
-                  style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+              Text('Arriba: el primer lote y sus cajas. Cada lote queda como stock aparte en $_destinoTraslado.',
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
           ])),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCELAR')),
@@ -315,7 +325,7 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
         builder: (ctx) => AlertDialog(
           title: const Text('No viene en este pallet', style: TextStyle(fontWeight: FontWeight.bold)),
           content: Text('El producto $cod no está en el packing del pallet ${_palletTraslado?['lpn'] ?? ''}.\n\n'
-              'Si llegó físicamente en el pallet (en Santiago no lo escanearon), súmelo para que entre al stock de Concepción.'),
+              'Si llegó físicamente en el pallet (en Santiago no lo escanearon), súmelo para que entre al stock de $_destinoTraslado.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('NO, ME EQUIVOQUÉ')),
             ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('SUMAR PRODUCTO')),
@@ -535,7 +545,7 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
       builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
         title: const Text('Etiqueta nueva', style: TextStyle(fontWeight: FontWeight.bold)),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('El LPN $lpnOriginal ya existe en Concepción.\n\nPegue una etiqueta LPN nueva sobre el pallet (tape la anterior) y escanéela.'),
+          Text('El LPN $lpnOriginal ya existe en $_destinoTraslado.\n\nPegue una etiqueta LPN nueva sobre el pallet (tape la anterior) y escanéela.'),
           const SizedBox(height: 10),
           TextField(controller: txt, autofocus: true, textCapitalization: TextCapitalization.characters,
             inputFormatters: [UpperCaseTextFormatter()],
@@ -664,7 +674,7 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
           title: Text(estadoOt == 'RECIBIDO_CCP' ? 'OT recibida completa' : 'OT recibida con diferencias',
               style: const TextStyle(fontWeight: FontWeight.bold)),
           content: Text('${r['numero_ot']}: se recibieron todos los pallets.\n\n'
-              'Los pallets quedaron en el andén de Concepción. Ubíquelos con ALMACENAMIENTO escaneando su LPN.\n\n'
+              'Los pallets quedaron en el andén de $_destinoTraslado. Ubíquelos con ALMACENAMIENTO escaneando su LPN.\n\n'
               'Se genera el ACTA DE RECEPCIÓN con todas las diferencias para imprimirla o compartirla.'),
           actions: [ElevatedButton(onPressed: () => Navigator.pop(ctx), child: const Text('VER ACTA'))],
         ),
@@ -721,9 +731,9 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
   }
 
   Widget _construirVistaTrasladosCcp() {
-    if (!_esBodegaConcepcion) {
+    if (!_recibeTraslados) {
       return ListView(padding: const EdgeInsets.all(16), children: const [
-        _TarjetaMovil(child: Text('Este módulo es solo para Bodega Concepción. Inicie sesión con un usuario de Concepción.',
+        _TarjetaMovil(child: Text('Este módulo es solo para Bodega Concepción y Bodega Temuco. Inicie sesión en una de ellas.',
             style: TextStyle(fontWeight: FontWeight.bold))),
       ]);
     }
@@ -756,7 +766,7 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
         ),
         const SizedBox(height: 12),
         if (!_cargandoTraslados && _trasladosCcp.isEmpty)
-          const _TarjetaMovil(child: Text('No hay traslados en camino a Concepción.', style: TextStyle(color: Color(0xFF64748B)))),
+          _TarjetaMovil(child: Text('No hay traslados en camino a $_destinoTraslado.', style: const TextStyle(color: Color(0xFF64748B)))),
         ..._trasladosCcp.map((t) {
           final total = _aEntero(t['pallets']);
           final hechos = _aEntero(t['pallets_recibidos']) + _aEntero(t['pallets_no_llegaron']);
@@ -819,7 +829,7 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
         IconButton(onPressed: alVolver, icon: const Icon(Icons.arrow_back_rounded, color: Colors.white)),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text((ot['numero_ot'] ?? '').toString(), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 15)),
-          Text(subtitulo ?? 'SANTIAGO → CONCEPCIÓN · $hechos de ${pallets.length} pallets registrados',
+          Text(subtitulo ?? 'SANTIAGO → ${_destinoTraslado.toUpperCase()} · $hechos de ${pallets.length} pallets registrados',
               style: const TextStyle(color: Color(0xFF5EEAD4), fontSize: 10.5, fontWeight: FontWeight.bold)),
         ])),
       ]),

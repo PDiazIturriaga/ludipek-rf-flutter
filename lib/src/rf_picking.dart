@@ -414,7 +414,7 @@ extension _RfPicking on _TerminalRfScreenState {
         ? const Color(0xFFC4B5FD)
         : (esModoFarmacia ? const Color(0xFFFDA4AF) : const Color(0xFF93C5FD));
     final String tituloMod = moduloOt
-        ? '1. PICKING OT (TRASLADO A CONCEPCIÓN)'
+        ? '1. PICKING OT (TRASLADO A CONCEPCIÓN / TEMUCO)'
         : (esModoFarmacia ? '1. PICKING FARMACIA (-FA)' : '1. PICKING ESTÁNDAR (OV NORMAL)');
 
     int totalSolicitado = 0;
@@ -1667,7 +1667,7 @@ extension _RfPicking on _TerminalRfScreenState {
           const Icon(Icons.pallet, color: Color(0xFFEA580C)),
           const SizedBox(width: 8),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('PALLET EN ARMADO (OT A CONCEPCIÓN)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF9A3412))),
+            const Text('PALLET EN ARMADO (OT DE TRASLADO)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF9A3412))),
             Text(lpn.isEmpty ? 'ESCANEE LA ETIQUETA LPN' : lpn,
                 style: TextStyle(fontSize: lpn.isEmpty ? 16 : 20, fontWeight: FontWeight.w900,
                     color: lpn.isEmpty ? const Color(0xFFB91C1C) : null)),

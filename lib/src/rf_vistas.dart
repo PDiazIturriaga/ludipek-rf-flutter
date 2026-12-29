@@ -16,8 +16,8 @@ extension _RfVistas on _TerminalRfScreenState {
       {'indice': 18, 'titulo': 'INVENTARIO PERÚ', 'subtitulo': 'Conteo ciego por ubicación: producto, lote y cajas', 'icono': Icons.inventory_rounded, 'color': const Color(0xFFB91C1C), 'fondo': const Color(0xFFFEE2E2)},
       {'indice': 22, 'titulo': 'PRODUCTOS NUEVOS', 'subtitulo': '¿No está en la maestra? Escanee y diga si es unidad, display o caja', 'icono': Icons.add_box_rounded, 'color': const Color(0xFF7C3AED), 'fondo': const Color(0xFFF5F3FF)},
       {'indice': 19, 'titulo': 'INVENTARIO CONCEPCIÓN', 'subtitulo': 'Conteo ciego por zona de piso y mini rack', 'icono': Icons.inventory_rounded, 'color': const Color(0xFFB91C1C), 'fondo': const Color(0xFFFEE2E2)},
-      if (_esBodegaConcepcion)
-        {'indice': 10, 'titulo': 'RECIBIR TRASLADOS DE SANTIAGO', 'subtitulo': 'OT-CCP: escanear pallets, revisar y recibir', 'icono': Icons.local_shipping_rounded, 'color': const Color(0xFF0F766E), 'fondo': const Color(0xFFCCFBF1)},
+      if (_recibeTraslados)
+        {'indice': 10, 'titulo': 'RECIBIR TRASLADOS DE SANTIAGO', 'subtitulo': '${_esBodegaTemuco ? 'OT-ZCO' : 'OT-CCP'}: escanear pallets, revisar y recibir', 'icono': Icons.local_shipping_rounded, 'color': const Color(0xFF0F766E), 'fondo': const Color(0xFFCCFBF1)},
       {'indice': 23, 'titulo': 'DEVOLUCIONES Y RECHAZOS', 'subtitulo': 'Factura rechazada o devolución: cuarentena, checklist y clase A/B/C', 'icono': Icons.assignment_return_rounded, 'color': const Color(0xFFB45309), 'fondo': const Color(0xFFFFFBEB)},
       {'indice': 0, 'titulo': 'RECEPCIÓN EN ANDÉN', 'subtitulo': 'OC, Lectura GS1, Descuento Cajas y LPN', 'icono': Icons.inventory_2_rounded, 'color': const Color(0xFF1D4ED8), 'fondo': const Color(0xFFEFF6FF)},
       {'indice': 1, 'titulo': 'ALMACENAMIENTO', 'subtitulo': 'Paso 1: Escanear LPN -> Paso 2: Escanear Ubicación', 'icono': Icons.warehouse_rounded, 'color': const Color(0xFF047857), 'fondo': const Color(0xFFECFDF5)},

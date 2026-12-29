@@ -219,7 +219,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.28.1';
+const String kVersionApp = '2026.12.28.2';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -647,6 +647,17 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     21, // Etiquetas LPN: reimprimir la etiqueta de un pallet (APP_ETIQUETAS_LPN, script 122)
     23, // Devoluciones y rechazos: cuarentena en ZONA-DEV y clase A/B/C (APP_DEVOLUCIONES, script 154)
     // 0, // Recepción en andén (APP_RECEPCION): quitar las // para habilitarla
+  };
+
+  /// Módulos que existen en Bodega Temuco (script 159), igual que Concepción pero sin su inventario propio (19).
+  /// Temuco recibe sus OT-ZCO con el módulo 10. Para habilitar otro módulo basta con agregar su número aquí.
+  static const Set<int> _modulosTemuco = {
+    10, // Recibir traslados de Santiago (OT-ZCO)
+    11, // Consulta de stock
+    1,  // Almacenamiento
+    16, // Inventario general
+    21, // Etiquetas LPN
+    23, // Devoluciones y rechazos
   };
 
 

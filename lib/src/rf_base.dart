@@ -338,6 +338,8 @@ extension _RfBase on _TerminalRfScreenState {
     if (idx == 19 && !_esBodegaConcepcion) return false;
     // Concepción solo muestra sus módulos (lista _modulosConcepcion en main.dart), aunque el usuario sea ADMIN.
     if (_esBodegaConcepcion && !_TerminalRfScreenState._modulosConcepcion.contains(idx)) return false;
+    // Temuco igual: solo su lista (_modulosTemuco en main.dart), aunque el usuario sea ADMIN (script 159).
+    if (_esBodegaTemuco && !_TerminalRfScreenState._modulosTemuco.contains(idx)) return false;
     final rol = (usuarioActivo?['rol'] ?? '').toString().toUpperCase();
     if (rol.contains('ADMIN')) return true;
     final dynamic valorPermisos = usuarioActivo?['modulos_rf'] ?? usuarioActivo?['permisos_rf'];
@@ -351,7 +353,7 @@ extension _RfBase on _TerminalRfScreenState {
         .toSet();
     // Inventario de Concepción: solo a quien se le libere. En Concepción, sin módulos asignados no se ve nada.
     if (idx == 19) return permisos.contains('APP_INVENTARIO_CCP');
-    if (_esBodegaConcepcion && permisos.isEmpty) return false;
+    if ((_esBodegaConcepcion || _esBodegaTemuco) && permisos.isEmpty) return false;
     // Sin permisos configurados se mantiene el acceso completo (mismo criterio que el PC).
     if (permisos.isEmpty) return true;
     // Permisos nuevos (uno por módulo, script 31): si el usuario ya los tiene, mandan ellos

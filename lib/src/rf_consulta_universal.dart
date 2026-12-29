@@ -168,7 +168,7 @@ extension _RfConsultaUniversal on _TerminalRfScreenState {
                     style: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.bold)),
                 onTap: () => _abrirModulo(inv, desdeDrawer: true),
               ),
-          if ((_esBodegaConcepcion) && _tienePermisoModulo(10))
+          if (_recibeTraslados && _tienePermisoModulo(10))
             ListTile(
               leading: const Icon(Icons.local_shipping_rounded, color: Color(0xFF0F766E)),
               title: const Text('Recibir traslados de Santiago', style: TextStyle(color: Color(0xFF0F766E), fontWeight: FontWeight.bold)),

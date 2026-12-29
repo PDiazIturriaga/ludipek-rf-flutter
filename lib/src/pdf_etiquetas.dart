@@ -489,11 +489,16 @@ Future<void> generarPdfPackingListFA(Map<String, dynamic> ovCabecera, List< Map<
 // =====================================================================
 // PDF DE CONTENIDO POR PALLET / LPN (A4)
 // =====================================================================
-/// Acta de recepción de un traslado Santiago -> Concepción: enviado vs recibido por pallet y SKU,
+/// Bodega que recibe una OT (script 159): OT-ZCO-… va a Temuco, el resto a Concepción.
+String destinoTrasladoOt(String numeroOt) =>
+    numeroOt.trim().toUpperCase().startsWith('OT-ZCO-') ? 'Temuco' : 'Concepción';
+
+/// Acta de recepción de un traslado Santiago -> Concepción o Temuco: enviado vs recibido por pallet y SKU,
 /// con lotes, diferencias, motivos y pallets que no llegaron. Se genera al cerrar la OT.
 Future<void> generarPdfActaRecepcionTraslado(Map<String, dynamic> det, {String usuario = ''}) async {
   int n(dynamic v) => v is num ? v.toInt() : (int.tryParse('${v ?? ''}') ?? 0);
   String t(dynamic v) => (v ?? '').toString();
+  final destinoActa = destinoTrasladoOt(t(det['numero_ot']));
   final pdf = pw.Document();
   pw.ImageProvider? logo;
   try {
@@ -582,7 +587,7 @@ Future<void> generarPdfActaRecepcionTraslado(Map<String, dynamic> det, {String u
             : pw.Text('LUDIPEK WMS', style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold, color: PdfColor.fromHex('#1E3A8A'))),
         pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
           pw.Text('ACTA DE RECEPCIÓN DE TRASLADO', style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
-          pw.Text('Bodega Santiago -> Bodega Concepción', style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
+          pw.Text('Bodega Santiago -> Bodega $destinoActa', style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
           pw.Text('Emitida: ${DateFormat('dd-MM-yyyy HH:mm').format(DateTime.now())}${usuario.isNotEmpty ? ' por $usuario' : ''}',
               style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
         ]),
@@ -632,7 +637,7 @@ Future<void> generarPdfActaRecepcionTraslado(Map<String, dynamic> det, {String u
       ],
       pw.SizedBox(height: 30),
       pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceAround, children: [
-        for (final f in ['Recibe (Concepción)', 'Revisa (Supervisor)', 'Despacha (Santiago)'])
+        for (final f in ['Recibe ($destinoActa)', 'Revisa (Supervisor)', 'Despacha (Santiago)'])
           pw.Column(children: [
             pw.Container(width: 180, height: 1, color: PdfColors.grey600),
             pw.SizedBox(height: 4),
@@ -941,7 +946,7 @@ Future<Uint8List> construirPdfContenidoPalletOt({
         decoration: pw.BoxDecoration(border: pw.Border(top: pw.BorderSide(color: borde, width: 0.6))),
         child: pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
           pw.Text(
-              '${armadoPor.trim().isEmpty ? '' : 'Armado por: ${armadoPor.trim()} · '}Emitido $ahora · Escanee el QR del LPN al recibir en Concepción.',
+              '${armadoPor.trim().isEmpty ? '' : 'Armado por: ${armadoPor.trim()} · '}Emitido $ahora · Escanee el QR del LPN al recibir en ${destinoTrasladoOt(numeroOt)}.',
               style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700)),
           pw.Text('Página ${context.pageNumber} de ${context.pagesCount} | $lpn',
               style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700)),
