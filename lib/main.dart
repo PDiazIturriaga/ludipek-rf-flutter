@@ -220,7 +220,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.30.12';
+const String kVersionApp = '2026.12.30.13';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -418,6 +418,10 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> with WidgetsBinding
   bool _avisosErrorRegistrado = false;               // el primer error de avisos queda en Desarrollador → Errores
   bool _revisandoAvisos = false;                     // no se cruzan dos revisiones
   Map<String, dynamic>? _avisoNuevo;                 // aviso que se muestra arriba
+  // Centro de notificaciones (script 170): el servidor deja una notificación por cada asignación
+  bool? _notifServidor;                              // null = aún no se sabe · false = sin script 170 (detección anterior)
+  int? _notifVersion;                                // última versión recibida (null = al entrar: todas las sin leer)
+  int _notifNoLeidas = 0;                            // contador rojo de la campana
   Timer? _timerOcultarAviso;                         // el aviso flotante se recoge solo (la tarea sigue en el menú)
   bool _appEnPrimerPlano = true;                     // con la pantalla apagada o en otra app no se gastan avisos
 
@@ -1150,6 +1154,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> with WidgetsBinding
                 icon: const Icon(Icons.report_problem_rounded, color: Color(0xFFFBBF24)),
                 onPressed: _dialogoReporteOperador,
               ),
+            if (_notifServidor == true) _botonCampana(),
             if (!_mostrarMenuCentral)
               IconButton(
                 tooltip: 'Volver al Menú Principal',

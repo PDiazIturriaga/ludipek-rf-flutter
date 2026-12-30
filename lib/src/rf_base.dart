@@ -77,6 +77,19 @@ extension _RfBase on _TerminalRfScreenState {
       _avisosDiagnostico = '${DateFormat('HH:mm:ss').format(DateTime.now())} · ${conteo.length} tarea(s) de conteo · '
           '${inv == null ? 'sin inventario' : 'inventario ${inv['codigo']}'} · ${nuevos.length} por avisar';
       setState(() => _avisos = m);
+      // Centro de notificaciones (script 170): el SERVIDOR dice qué es nuevo (cada asignación queda registrada).
+      // Sin el script sigue la detección anterior. Al entrar, si no hay notificaciones sin leer, queda el resumen de tareas.
+      final notifs = await _leerNotificaciones();
+      if (notifs != null) {
+        if (notifs.isNotEmpty) {
+          nuevos
+            ..clear()
+            ..addAll(notifs);
+        } else if (!todas) {
+          nuevos.clear();
+        }
+        _avisosDiagnostico += ' · campana $_notifNoLeidas sin leer';
+      }
       // Lo que ya está a la vista no se repite; queda "visto" recién cuando el operador lo atiende
       nuevos.removeWhere((x) => _avisosMostrados.contains(x['_clave']));
       if (nuevos.isEmpty || !mounted) return;
@@ -86,10 +99,15 @@ extension _RfBase on _TerminalRfScreenState {
         ...((previo?['_claves'] as List?) ?? const []).map((e) => e.toString()),
         ...nuevos.map((x) => x['_clave'].toString()),
       ];
+      final idsNotif = <int>[
+        ...((previo?['_notifs'] as List?) ?? const []).map((e) => (e as num).toInt()),
+        ...nuevos.where((x) => x['_notif'] != null).map((x) => (x['_notif'] as num).toInt()),
+      ];
       final aviso = (previo == null && nuevos.length == 1)
           ? nuevos.first
           : <String, dynamic>{'tipo': 'VARIAS', 'cantidad': claves.length, '_clave': 'V${DateTime.now().millisecondsSinceEpoch}'};
       aviso['_claves'] = claves;
+      aviso['_notifs'] = idsNotif;
       aviso['_hora'] = DateTime.now();
       HapticFeedback.vibrate();
       camara.avisoTarea();   // Chrome: vibración y un "bip" para que se note aunque esté en otra pantalla
@@ -147,6 +165,167 @@ extension _RfBase on _TerminalRfScreenState {
     _avisoVersionAbierto = false;
   }
 
+  /// Notificaciones nuevas del servidor convertidas en avisos. null = el servidor no tiene el script 170.
+  Future<List<Map<String, dynamic>>?> _leerNotificaciones() async {
+    if (_notifServidor == false) return null;
+    try {
+      final r = await rpcLectura('wms_mis_notificaciones',
+          {'p_bodega': bodegaActiva, 'p_usuario': _usuarioRf(), 'p_desde': _notifVersion});
+      final m = Map<String, dynamic>.from(r as Map);
+      final primeraVez = _notifServidor != true;   // aparece la campana
+      _notifServidor = true;
+      _notifVersion = (m['version'] as num?)?.toInt() ?? _notifVersion;
+      final antes = _notifNoLeidas;
+      _notifNoLeidas = (m['no_leidas'] as num?)?.toInt() ?? 0;
+      if ((primeraVez || antes != _notifNoLeidas) && mounted) setState(() {});
+      return ((m['nuevas'] as List?) ?? const []).map((e) => _avisoDesdeNotificacion(Map<String, dynamic>.from(e as Map))).toList();
+    } catch (e) {
+      final t = e.toString();
+      if (t.contains('wms_mis_notificaciones') && (t.contains('Could not find') || t.contains('does not exist') || t.contains('PGRST202'))) {
+        _notifServidor = false;   // sin script 170: la app sigue con la detección anterior
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  Map<String, dynamic> _avisoDesdeNotificacion(Map<String, dynamic> n) {
+    final datos = n['datos'] is Map ? Map<String, dynamic>.from(n['datos'] as Map) : <String, dynamic>{};
+    final tipoN = (n['tipo'] ?? '').toString();
+    return {
+      ...datos,
+      'tipo': tipoN == 'CONTEO' ? (datos['tipo'] ?? 'PASILLO') : (tipoN == 'RECONTEO' ? 'RECONTEO' : 'INVGEN'),
+      '_titulo': n['titulo'],
+      '_detalle': n['detalle'],
+      '_notif': n['id'],
+      '_clave': 'N${n['id']}-${n['actualizada_en']}',   // si se le suman reconteos o pasillos, vuelve a avisar
+    };
+  }
+
+  /// Notificaciones atendidas: quedan leídas en el servidor (sale de la campana con su hora de lectura)
+  void _marcarNotificacionesLeidas(List<int>? ids) {
+    if (_notifServidor != true || (ids != null && ids.isEmpty)) return;
+    () async {
+      try {
+        await supabase.rpc('wms_marcar_notificaciones', params: {'p_ids': ids, 'p_usuario': _usuarioRf()});
+        final r = await rpcLectura('wms_mis_notificaciones',
+            {'p_bodega': bodegaActiva, 'p_usuario': _usuarioRf(), 'p_desde': _notifVersion});
+        _notifNoLeidas = ((r as Map)['no_leidas'] as num?)?.toInt() ?? _notifNoLeidas;
+        if (mounted) setState(() {});
+      } catch (_) {}
+    }();
+  }
+
+  /// Campana de la barra superior: contador de no leídas
+  Widget _botonCampana() {
+    return IconButton(
+      tooltip: 'Notificaciones',
+      onPressed: _abrirCentroNotificaciones,
+      icon: Stack(clipBehavior: Clip.none, children: [
+        const Icon(Icons.notifications_rounded, color: Colors.white),
+        if (_notifNoLeidas > 0)
+          Positioned(
+            right: -6,
+            top: -5,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+              constraints: const BoxConstraints(minWidth: 18),
+              decoration: BoxDecoration(color: const Color(0xFFDC2626), borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFF0F172A), width: 1.5)),
+              child: Text(_notifNoLeidas > 99 ? '99+' : '$_notifNoLeidas', textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800)),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  /// Centro de notificaciones: últimos 7 días, leídas y sin leer. Tocar una abre su módulo.
+  Future<void> _abrirCentroNotificaciones() async {
+    List<Map<String, dynamic>> lista = [];
+    String? error;
+    try {
+      final r = await rpcLectura('wms_notificaciones_lista', {'p_bodega': bodegaActiva, 'p_usuario': _usuarioRf()});
+      lista = ((r as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    } catch (e) {
+      error = 'No se pudieron leer las notificaciones: ${_mensajeError(e)}';
+    }
+    if (!mounted) return;
+    String hora(dynamic v) {
+      final d = DateTime.tryParse('${v ?? ''}')?.toLocal();
+      if (d == null) return '';
+      final hoy = DateTime.now();
+      final hh = DateFormat('HH:mm').format(d);
+      return (d.year == hoy.year && d.month == hoy.month && d.day == hoy.day) ? hh : '${DateFormat('dd-MM').format(d)} $hh';
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.7,
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 8, 4),
+              child: Row(children: [
+                const Expanded(child: Text('Notificaciones', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
+                if (lista.any((n) => n['leida'] != true))
+                  TextButton.icon(
+                    onPressed: () {
+                      _marcarNotificacionesLeidas(null);
+                      Navigator.of(ctx).pop();
+                    },
+                    icon: const Icon(Icons.done_all_rounded, size: 18),
+                    label: const Text('Marcar todas leídas'),
+                  ),
+              ]),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: error != null
+                  ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(error, textAlign: TextAlign.center)))
+                  : lista.isEmpty
+                      ? const Center(child: Text('Sin notificaciones en los últimos 7 días.', style: TextStyle(color: Color(0xFF64748B))))
+                      : ListView.separated(
+                          itemCount: lista.length,
+                          separatorBuilder: (_, __) => const Divider(height: 1, indent: 64),
+                          itemBuilder: (_, i) {
+                            final n = lista[i];
+                            final aviso = _avisoDesdeNotificacion(n);
+                            final e = _estiloAviso(aviso);
+                            final leida = n['leida'] == true;
+                            return ListTile(
+                              tileColor: leida ? null : const Color(0xFFEEF2FF),
+                              leading: Container(
+                                width: 40,
+                                height: 40,
+                                decoration: BoxDecoration(color: e.color.withOpacity(0.12), borderRadius: BorderRadius.circular(12)),
+                                child: Icon(e.icono, color: e.color, size: 22),
+                              ),
+                              title: Text(e.titulo,
+                                  style: TextStyle(fontWeight: leida ? FontWeight.w500 : FontWeight.w800, fontSize: 14)),
+                              subtitle: Text(e.detalle, maxLines: 2, overflow: TextOverflow.ellipsis),
+                              trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
+                                Text(hora(n['actualizada_en']), style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                                if (!leida)
+                                  Container(margin: const EdgeInsets.only(top: 6), width: 9, height: 9,
+                                      decoration: const BoxDecoration(color: Color(0xFF4338CA), shape: BoxShape.circle)),
+                              ]),
+                              onTap: () {
+                                Navigator.of(ctx).pop();
+                                _abrirAviso({...aviso, '_notifs': [n['id']]});
+                              },
+                            );
+                          },
+                        ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
   /// Tareas pendientes por módulo (para ordenar el menú y mostrar el contador)
   int _tareasPendientesModulo(int idx) {
     final conteo = (_avisos['conteo'] as List?) ?? const [];
@@ -173,7 +352,7 @@ extension _RfBase on _TerminalRfScreenState {
     setState(() => _avisoNuevo = null);
     final tipo = (a['tipo'] ?? '').toString();
     if (tipo == 'PRUEBA') return;
-    if (tipo == 'INVGEN') {
+    if (tipo == 'INVGEN' || tipo == 'RECONTEO') {
       _abrirModulo(16);
     } else if (tipo == 'VARIAS') {
       setState(() => _mostrarMenuCentral = true);   // en el menú quedan arriba los módulos con tareas
@@ -185,7 +364,17 @@ extension _RfBase on _TerminalRfScreenState {
 
   /// Icono, color, título y detalle de cada tipo de aviso
   ({IconData icono, Color color, String titulo, String detalle}) _estiloAviso(Map a) {
+    final e = _estiloAvisoBase(a);
+    // Las notificaciones del servidor traen su propio título y detalle
+    final t = (a['_titulo'] ?? '').toString();
+    final d = (a['_detalle'] ?? '').toString();
+    return (icono: e.icono, color: e.color, titulo: t.isNotEmpty ? t : e.titulo, detalle: d.isNotEmpty ? d : e.detalle);
+  }
+
+  ({IconData icono, Color color, String titulo, String detalle}) _estiloAvisoBase(Map a) {
     switch ((a['tipo'] ?? '').toString()) {
+      case 'RECONTEO':
+        return (icono: Icons.replay_rounded, color: const Color(0xFFB45309), titulo: 'Reconteos asignados', detalle: 'Inventario general');
       case 'INVGEN':
         final p = ((a['pendientes'] as num?) ?? 0).toInt();
         final r = ((a['reconteos'] as num?) ?? 0).toInt();
@@ -237,6 +426,8 @@ extension _RfBase on _TerminalRfScreenState {
 
   /// El aviso queda "visto" (no se repite) recién cuando el operador lo abre, lo descarta o estuvo 1 minuto a la vista
   Future<void> _marcarAvisoVisto(Map? aviso) async {
+    final ids = ((aviso?['_notifs'] as List?) ?? const []).map((e) => (e as num).toInt()).toList();
+    if (ids.isNotEmpty) _marcarNotificacionesLeidas(ids);
     final claves = ((aviso?['_claves'] as List?) ?? const []).map((e) => e.toString()).toList();
     if (claves.isEmpty) return;
     _avisosVistos.addAll(claves);
