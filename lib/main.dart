@@ -219,7 +219,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.30.5';
+const String kVersionApp = '2026.12.30.6';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -411,6 +411,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> with WidgetsBinding
   bool _avisosVistosLeidos = false;
   bool _revisandoAvisos = false;                     // no se cruzan dos revisiones
   Map<String, dynamic>? _avisoNuevo;                 // aviso que se muestra arriba
+  Timer? _timerOcultarAviso;                         // el aviso flotante se recoge solo (la tarea sigue en el menú)
 
 
   int _tabActual = 0;
@@ -624,6 +625,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> with WidgetsBinding
     WidgetsBinding.instance.removeObserver(this);
     _timerAvisos?.cancel();
     _invgenSugTimer?.cancel();
+    _timerOcultarAviso?.cancel();
     _timerBorradores?.cancel();
     _guardarBorradores();   // último guardado al cerrar sesión
     _debounceSku?.cancel();
@@ -1147,9 +1149,26 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> with WidgetsBinding
             ),
           ],
         ),
-        body: Column(children: [
-          if (_avisoNuevo != null) _bannerAvisoTarea(),
-          Expanded(child: _mostrarMenuCentral ? _construirMenuCentral() : _vistaPorIndice(_tabActual)),
+        // El aviso de tarea flota sobre la pantalla (tarjeta tipo notificación), no empuja el contenido
+        body: Stack(children: [
+          Positioned.fill(child: _mostrarMenuCentral ? _construirMenuCentral() : _vistaPorIndice(_tabActual)),
+          Positioned(
+            top: 8,
+            left: 10,
+            right: 10,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 280),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, anim) => SlideTransition(
+                position: Tween<Offset>(begin: const Offset(0, -1.3), end: Offset.zero).animate(anim),
+                child: FadeTransition(opacity: anim, child: child),
+              ),
+              child: _avisoNuevo == null
+                  ? const SizedBox.shrink(key: ValueKey('sin_aviso'))
+                  : KeyedSubtree(key: ValueKey('${_avisoNuevo!['_clave'] ?? _avisoNuevo!['cantidad']}'), child: _bannerAvisoTarea()),
+            ),
+          ),
         ]),
         // En la revisión de un pallet de traslado la lupa tapaba el botón RECIBIR PALLET: ahí no se muestra.
         floatingActionButton: (!_mostrarMenuCentral && ((_tabActual == 10 && _pasoTraslado == 2) || (_tabActual == 20 && _revLpn != null && _revResultado == null))) ? null : FloatingActionButton(

@@ -81,7 +81,14 @@ extension _RfBase on _TerminalRfScreenState {
       } catch (_) {}
       HapticFeedback.vibrate();
       if (!mounted) return;
-      setState(() => _avisoNuevo = nuevos.length == 1 ? nuevos.first : {'tipo': 'VARIAS', 'cantidad': nuevos.length});
+      final aviso = nuevos.length == 1 ? nuevos.first : <String, dynamic>{'tipo': 'VARIAS', 'cantidad': nuevos.length, '_clave': 'V${DateTime.now().millisecondsSinceEpoch}'};
+      aviso['_hora'] = DateTime.now();
+      setState(() => _avisoNuevo = aviso);
+      // se recoge solo a los 15 s; la tarea sigue arriba en el menú con su contador
+      _timerOcultarAviso?.cancel();
+      _timerOcultarAviso = Timer(const Duration(seconds: 15), () {
+        if (mounted && identical(_avisoNuevo, aviso)) setState(() => _avisoNuevo = null);
+      });
       // si está en el menú, la tarjeta de tareas de conteo se actualiza de inmediato
       if (conteo.isNotEmpty) _refrescarTareasConteo();
     } catch (_) {
@@ -111,25 +118,8 @@ extension _RfBase on _TerminalRfScreenState {
     }
   }
 
-  String _textoAviso(Map a) {
-    switch ((a['tipo'] ?? '').toString()) {
-      case 'INVGEN':
-        final p = ((a['pendientes'] as num?) ?? 0).toInt();
-        final r = ((a['reconteos'] as num?) ?? 0).toInt();
-        final e = ((a['equipo'] as num?) ?? 0).toInt();
-        return 'Inventario general ${a['codigo'] ?? ''}: ${[
-          if (p > 0) '$p ubicación(es) por contar',
-          if (r > 0) '$r reconteo(s)',
-          if (e > 0) '$e de su equipo',
-        ].join(' · ')}';
-      case 'VARIAS':
-        return 'Tiene ${a['cantidad']} tareas nuevas. Toque para verlas.';
-      default:
-        return 'Nueva tarea: ${_tituloTareaConteo(a)}';
-    }
-  }
-
   Future<void> _abrirAviso(Map a) async {
+    _timerOcultarAviso?.cancel();
     setState(() => _avisoNuevo = null);
     final tipo = (a['tipo'] ?? '').toString();
     if (tipo == 'INVGEN') {
@@ -142,30 +132,140 @@ extension _RfBase on _TerminalRfScreenState {
     }
   }
 
+  /// Icono, color, título y detalle de cada tipo de aviso
+  ({IconData icono, Color color, String titulo, String detalle}) _estiloAviso(Map a) {
+    switch ((a['tipo'] ?? '').toString()) {
+      case 'INVGEN':
+        final p = ((a['pendientes'] as num?) ?? 0).toInt();
+        final r = ((a['reconteos'] as num?) ?? 0).toInt();
+        final e = ((a['equipo'] as num?) ?? 0).toInt();
+        return (
+          icono: Icons.inventory_2_rounded,
+          color: const Color(0xFF4338CA),
+          titulo: 'Inventario general ${a['codigo'] ?? ''}'.trim(),
+          detalle: [
+            if (p > 0) '$p ubicación(es) por contar',
+            if (r > 0) '$r reconteo(s)',
+            if (e > 0) '$e de su equipo',
+          ].join(' · '),
+        );
+      case 'VARIAS':
+        return (
+          icono: Icons.notifications_active_rounded,
+          color: const Color(0xFF4338CA),
+          titulo: '${a['cantidad']} tareas nuevas',
+          detalle: 'Quedaron primero en el menú',
+        );
+      case 'VACIAS':
+        return (icono: Icons.check_box_outline_blank_rounded, color: const Color(0xFF0F766E), titulo: _tituloTareaConteo(a), detalle: 'Auditoría de ubicaciones vacías');
+      case 'SKU':
+        return (icono: Icons.qr_code_2_rounded, color: const Color(0xFFB45309), titulo: _tituloTareaConteo(a), detalle: 'Conteo cíclico por SKU');
+      default:
+        return (icono: Icons.view_week_rounded, color: const Color(0xFF1D4ED8), titulo: _tituloTareaConteo(a), detalle: 'Conteo cíclico del pasillo');
+    }
+  }
+
+  void _cerrarAviso() {
+    _timerOcultarAviso?.cancel();
+    setState(() => _avisoNuevo = null);
+  }
+
+  /// Aviso flotante tipo notificación: tarjeta blanca con sombra, se desliza desde arriba.
+  /// Deslizar hacia arriba o a un lado lo descarta; tocarlo o ABRIR lleva a la tarea.
   Widget _bannerAvisoTarea() {
     final a = _avisoNuevo!;
-    return Material(
-      color: const Color(0xFF4338CA),
-      child: InkWell(
-        onTap: () => _abrirAviso(a),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 10, 4, 10),
-          child: Row(children: [
-            const Icon(Icons.notifications_active_rounded, color: Color(0xFFFDE68A)),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                const Text('TAREA ASIGNADA', style: TextStyle(color: Color(0xFFC7D2FE), fontSize: 10.5, fontWeight: FontWeight.w900)),
-                Text(_textoAviso(a), style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
-              ]),
+    final e = _estiloAviso(a);
+    final hora = a['_hora'] is DateTime ? a['_hora'] as DateTime : DateTime.now();
+    final hh = '${hora.hour.toString().padLeft(2, '0')}:${hora.minute.toString().padLeft(2, '0')}';
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: GestureDetector(
+          onVerticalDragEnd: (d) {
+            if ((d.primaryVelocity ?? 0) < -150) _cerrarAviso();
+          },
+          onHorizontalDragEnd: (d) {
+            if ((d.primaryVelocity ?? 0).abs() > 250) _cerrarAviso();
+          },
+          child: Material(
+            color: Colors.white,
+            elevation: 10,
+            shadowColor: const Color(0x550F172A),
+            borderRadius: BorderRadius.circular(18),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => _abrirAviso(a),
+              child: Container(
+                decoration: BoxDecoration(border: Border(left: BorderSide(color: e.color, width: 4))),
+                padding: const EdgeInsets.fromLTRB(12, 10, 10, 8),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Row(children: [
+                    Icon(Icons.notifications_rounded, size: 14, color: e.color),
+                    const SizedBox(width: 5),
+                    const Expanded(
+                      child: Text('LUDIPEK WMS · Tarea asignada',
+                          style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+                    ),
+                    Text(hh, style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
+                    const SizedBox(width: 4),
+                    InkWell(
+                      onTap: _cerrarAviso,
+                      customBorder: const CircleBorder(),
+                      child: const Padding(
+                        padding: EdgeInsets.all(4),
+                        child: Icon(Icons.close_rounded, size: 18, color: Color(0xFF94A3B8)),
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 6),
+                  Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(color: e.color.withOpacity(0.12), borderRadius: BorderRadius.circular(12)),
+                      child: Icon(e.icono, color: e.color, size: 22),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                        Text(e.titulo,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+                        if (e.detalle.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(e.detalle,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569))),
+                          ),
+                      ]),
+                    ),
+                  ]),
+                  const SizedBox(height: 4),
+                  Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                    TextButton(
+                      onPressed: _cerrarAviso,
+                      style: TextButton.styleFrom(foregroundColor: const Color(0xFF64748B), visualDensity: VisualDensity.compact),
+                      child: const Text('Más tarde'),
+                    ),
+                    const SizedBox(width: 4),
+                    FilledButton(
+                      onPressed: () => _abrirAviso(a),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: e.color,
+                        visualDensity: VisualDensity.compact,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      child: const Text('Abrir', style: TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                  ]),
+                ]),
+              ),
             ),
-            const Text('ABRIR', style: TextStyle(color: Color(0xFFFDE68A), fontWeight: FontWeight.w900, fontSize: 12.5)),
-            IconButton(
-              tooltip: 'Cerrar aviso',
-              icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 20),
-              onPressed: () => setState(() => _avisoNuevo = null),
-            ),
-          ]),
+          ),
         ),
       ),
     );
