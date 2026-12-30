@@ -339,6 +339,14 @@ extension _RfConsultaUniversal on _TerminalRfScreenState {
               themeNotifier.value = val ? ThemeMode.dark : ThemeMode.light;
             },
           ),
+          ListTile(
+            leading: const Icon(Icons.key_rounded, color: Color(0xFF1D4ED8)),
+            title: const Text('Cambiar mi clave'),
+            onTap: () {
+              Navigator.of(context).pop();   // cierra el menú lateral
+              dialogoCambiarClave(context, usuario: _usuarioRf());
+            },
+          ),
           const Divider(),
           ListTile(
             leading: const Icon(Icons.logout, color: Colors.red),

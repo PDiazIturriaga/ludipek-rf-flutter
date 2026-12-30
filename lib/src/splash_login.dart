@@ -286,6 +286,18 @@ class _LoginScreenLudipekState extends State<LoginScreenLudipek> {
         return;
       }
 
+      // Clave temporal (usuario nuevo, genérica o reseteada): debe crear su clave personal antes de operar (script 168)
+      if (usr['debe_cambiar_clave'] == true) {
+        if (!mounted) return;
+        final cambio = await dialogoCambiarClave(context,
+            usuario: (usr['usuario'] ?? user).toString(), claveActual: pass, obligatorio: true);
+        if (!cambio) {
+          try { await supabase.rpc('wms_cerrar_sesion'); } catch (_) {}
+          _passCtrl.clear();
+          return;
+        }
+      }
+
       usuarioActivo = usr;
       // Perú opera solo Perú (sin importar el rol)
       bodegaActiva = esUsuarioPeru ? kBodegaPeru : (tieneAccesoGlobal ? _bodegaSeleccionada : bodegaAsignada);
@@ -367,6 +379,13 @@ class _LoginScreenLudipekState extends State<LoginScreenLudipek> {
                         : const Icon(Icons.login),
                     label: Text(_isLoading ? 'VERIFICANDO...' : 'INGRESAR A ${_bodegaSeleccionada.toUpperCase()}', style: const TextStyle(fontWeight: FontWeight.bold)),
                   ),
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: _isLoading
+                      ? null
+                      : () => dialogoOlvideClave(context, usuario: _userCtrl.text, origen: 'RF $_bodegaSeleccionada'),
+                  child: const Text('¿Olvidó su clave?', style: TextStyle(fontWeight: FontWeight.w600)),
                 ),
               ],
             ),
