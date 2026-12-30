@@ -101,13 +101,18 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
 
       if (esEdicion) {
         _notificar('Modificación exitosa: ${r['unidades_antes']} → ${r['unidades_despues']} UN.', color: const Color(0xFF047857));
+        final idRevisado = _editandoConteoId;
         setState(() {
+          if (idRevisado != null && _zonaCiclico.isNotEmpty) _revisadosZonaCiclico.add(idRevisado);
           _editandoConteoId = null; // Liberar el modo edición
           _cicloLpnCtrl.clear();
           _cicloCajasCtrl.clear();
         });
+        if (_zonaCiclico.isNotEmpty) await _cargarZonaCiclico(_zonaCiclico, limpiarRevisados: false);
         return;
       }
+      // Cíclico por zona: un pallet encontrado que el WMS no tenía queda en la lista como revisado
+      if (_zonaCiclico.isNotEmpty) await _cargarZonaCiclico(_zonaCiclico, limpiarRevisados: false, marcarNuevos: true);
 
       setState(() {
         _cicloUbicacionCtrl.text = (r['ubicacion'] ?? ubicacionLimpia).toString();
@@ -138,6 +143,63 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
     } catch (e) {
       _notificar('No se registró el conteo: ${_mensajeError(e)}', color: Colors.red);
     }
+  }
+
+  /// Cíclico por zona: trae todo lo que el WMS tiene en la zona (MK, BE, ME, ESTANTE-GIWI, un pasillo "A"
+  /// o una columna "D-23") para revisarlo fila por fila. Tocar una fila la carga en el formulario y al
+  /// guardar se fija la cantidad contada (0 = no está). Es el mismo conteo directo de siempre.
+  Future<void> _cargarZonaCiclico(String zonaRaw, {bool limpiarRevisados = true, bool marcarNuevos = false}) async {
+    final zona = zonaRaw.trim().toUpperCase().replaceAll(RegExp(r'-+$'), '');
+    if (zona.isEmpty) return;
+    // Código completo (ESTANTE-GIWI, MK-01-01) = esa ubicación; prefijo (MK, A, D-23) = todo lo que empieza así
+    final exacta = zona.contains('GIWI') || RegExp(r'^[A-Z]{1,2}-\d{2}-\d{2}$').hasMatch(zona);
+    bool deLaZona(String u) {
+      final c = u.trim().toUpperCase();
+      return exacta ? c == zona : c.startsWith('$zona-');
+    }
+    try {
+      final idsAntes = _resultadosConsulta.map((r) => r['id']).toSet();
+      final res = await supabase
+          .from('bodega_inventario_ubicacion')
+          .select()
+          .ilike('codigo_ubicacion', exacta ? zona : '$zona-%')
+          .order('codigo_ubicacion')
+          .order('lpn');
+      final filas = List<Map<String, dynamic>>.from(res)
+          .where((r) => _perteneceABodegaActiva(r) && deLaZona((r['codigo_ubicacion'] ?? '').toString()))
+          .toList();
+      final conStock = filas.map((r) => (r['codigo_ubicacion'] ?? '').toString().toUpperCase()).toSet();
+      if (!mounted) return;
+      setState(() {
+        if (limpiarRevisados || _zonaCiclico != zona) _revisadosZonaCiclico.clear();
+        if (marcarNuevos && _zonaCiclico == zona) {
+          for (final r in filas) {
+            final id = r['id'];
+            if (id is int && !idsAntes.contains(id)) _revisadosZonaCiclico.add(id);
+          }
+        }
+        // las filas que ya no existen (contadas en 0) salen de la lista
+        _revisadosZonaCiclico.retainWhere((id) => filas.any((r) => r['id'] == id));
+        _zonaCiclico = zona;
+        _txtZonaCiclico.text = zona;
+        _resultadosConsulta = filas;
+        _vaciasZonaCiclico = _maestraUbicaciones.where((u) => deLaZona(u) && !conStock.contains(u.toUpperCase())).toList()..sort();
+      });
+      if (filas.isEmpty && _vaciasZonaCiclico.isEmpty) {
+        _notificar('No hay ubicaciones ni stock en la zona $zona.', color: Colors.orange);
+      }
+    } catch (e) {
+      _notificar('No se pudo cargar la zona: ${_mensajeError(e)}', color: Colors.red);
+    }
+  }
+
+  void _salirZonaCiclico() {
+    setState(() {
+      _zonaCiclico = '';
+      _revisadosZonaCiclico.clear();
+      _vaciasZonaCiclico = [];
+      _resultadosConsulta = [];
+    });
   }
 
   // ===================================================================

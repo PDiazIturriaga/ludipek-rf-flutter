@@ -1282,7 +1282,12 @@ extension _RfVistas on _TerminalRfScreenState {
       final filtrados = List< Map<String, dynamic> >.from(res)
           .where((r) => _perteneceABodegaActiva(r))
           .toList();
-      setState(() => _resultadosConsulta = filtrados);
+      setState(() {
+        _resultadosConsulta = filtrados;
+        _zonaCiclico = '';          // una búsqueda normal sale del cíclico por zona
+        _revisadosZonaCiclico.clear();
+        _vaciasZonaCiclico = [];
+      });
     } catch (ex) {
       _notificar('Error en consulta: ${_mensajeError(ex)}', color: const Color(0xFFDC2626));
     }
@@ -1338,6 +1343,98 @@ extension _RfVistas on _TerminalRfScreenState {
         ),
         const SizedBox(height: 10),
 
+        // CÍCLICO POR ZONA: cargar todo lo de una zona y revisarlo fila por fila (conteo directo, como siempre)
+        _TarjetaMovil(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('CONTAR POR ZONA', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              const Text('Elija la zona: aparece todo lo que el WMS tiene ahí. Toque cada fila, cuente y guarde (0 = no está).',
+                  style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+              const SizedBox(height: 8),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final z in const ['MK', 'BE', 'ME', 'ESTANTE-GIWI'])
+                  ChoiceChip(
+                    label: Text(z, style: const TextStyle(fontWeight: FontWeight.bold)),
+                    selected: _zonaCiclico == z,
+                    selectedColor: const Color(0xFFDBEAFE),
+                    onSelected: (_) => _cargarZonaCiclico(z),
+                  ),
+              ]),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: _txtZonaCiclico,
+                    textCapitalization: TextCapitalization.characters,
+                    inputFormatters: [UpperCaseTextFormatter()],
+                    onSubmitted: (v) => _cargarZonaCiclico(v),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      labelText: 'Otra zona o pasillo (ej. A, D-23, BE-01-01)',
+                      prefixIcon: Icon(Icons.grid_view_rounded),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D4ED8), foregroundColor: Colors.white, minimumSize: const Size(0, 44)),
+                  onPressed: () => _cargarZonaCiclico(_txtZonaCiclico.text),
+                  child: const Text('Cargar'),
+                ),
+              ]),
+              if (_zonaCiclico.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(
+                    child: Text(
+                      'Zona $_zonaCiclico · ${_resultadosConsulta.length} fila(s) · revisadas ${_revisadosZonaCiclico.length} de ${_resultadosConsulta.length}',
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, color: Color(0xFF1E3A8A)),
+                    ),
+                  ),
+                  TextButton(onPressed: _salirZonaCiclico, child: const Text('Terminar')),
+                ]),
+                if (_resultadosConsulta.isNotEmpty)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: LinearProgressIndicator(
+                      minHeight: 6,
+                      value: _revisadosZonaCiclico.length / _resultadosConsulta.length,
+                      backgroundColor: const Color(0xFFE2E8F0),
+                      color: const Color(0xFF047857),
+                    ),
+                  ),
+                if (_vaciasZonaCiclico.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text('Vacías en el WMS (toque una si encontró un pallet ahí): ${_vaciasZonaCiclico.length}',
+                      style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                  const SizedBox(height: 4),
+                  Wrap(spacing: 6, runSpacing: 6, children: [
+                    for (final u in _vaciasZonaCiclico.take(40))
+                      ActionChip(
+                        label: Text(u, style: const TextStyle(fontSize: 11)),
+                        onPressed: () {
+                          setState(() {
+                            _editandoConteoId = null;
+                            _cicloUbicacionCtrl.text = u;
+                            _cicloLpnCtrl.clear();
+                            _cicloSkuCtrl.clear();
+                            _cicloLoteCtrl.clear();
+                            _cicloVencimientoCtrl.clear();
+                            _cicloCajasCtrl.clear();
+                          });
+                          _validarUbicacionCiclico(u);
+                          _notificar('$u cargada en el formulario: registre lo que encontró.', color: const Color(0xFF1D4ED8));
+                        },
+                      ),
+                  ]),
+                ],
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+
         // RESULTADOS RAYOS-X CON MEJORA VISUAL LUDIPEK
         ..._resultadosConsulta.map((r) {
           final vencimientoStr = normalizarFechaSql(r['fecha_vencimiento_cl']?.toString()) ?? 'S/F';
@@ -1377,7 +1474,9 @@ extension _RfVistas on _TerminalRfScreenState {
                       margin: const EdgeInsets.only(right: 12),
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFBFDBFE))),
-                      child: const Icon(Icons.inventory_2_rounded, color: Color(0xFF1D4ED8), size: 28),
+                      child: _revisadosZonaCiclico.contains(r['id'])
+                          ? const Icon(Icons.check_circle_rounded, color: Color(0xFF047857), size: 28)
+                          : const Icon(Icons.inventory_2_rounded, color: Color(0xFF1D4ED8), size: 28),
                     ),
                     Expanded(
                       child: Column(

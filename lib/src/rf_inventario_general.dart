@@ -31,11 +31,24 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
 
   String _invgenNombreTipo(String t) => t == 'ALTURA' ? 'Altura' : (t == 'PICKING' ? 'Picking' : 'Otras');
 
-  void _abrirTareaInvgen(Map<String, dynamic> t, {bool validada = false}) {
+  Future<void> _abrirTareaInvgen(Map<String, dynamic> t, {bool validada = false}) async {
     if (t['estado'] != 'PENDIENTE') {
       _notificar('${t['conteo']} ya fue contado.', color: Colors.orange);
       return;
     }
+    // Equipo por pasillo (script 163): al abrir la ubicación se TOMA, así otro del equipo no la cuenta a la vez.
+    try {
+      await supabase.rpc('wms_invgen_tomar', params: {'p_tarea': t['id'], 'p_usuario': _usuarioRf()});
+    } catch (e) {
+      // Las ubicaciones propias se abren igual que antes (sin el script 163, o sin señal: se guarda después).
+      // Una del equipo solo se abre si se pudo tomar.
+      if (t['compartida'] == true) {
+        _notificar(_mensajeError(e), color: Colors.orange);
+        _cargarInvgen();
+        return;
+      }
+    }
+    if (!mounted) return;
     setState(() {
       _invgenTarea = t;
       _invgenUbicacionValidada = validada;
@@ -447,12 +460,40 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
 
   /// Conteo CIEGO: el operador ingresa lo que ve (LPN, SKU, lote, vencimiento, cajas / display / unidades).
   /// El sistema no muestra qué había en la ubicación; solo completa la descripción y el empaque del SKU.
-  Future<void> _invgenDialogoCiego({String? codigo}) async {
+  /// Sugerencias de SKU mientras se escribe el producto (de la maestra; el conteo sigue ciego).
+  Future<List<Map<String, dynamic>>> _invgenSugerirProductos(String q) async {
+    final t = q.replaceAll(RegExp(r'[,()%*]'), ' ').trim();
+    if (t.length < 3) return [];
+    final res = await supabase
+        .from('maestra_sku')
+        .select('sku, descripcion, codigo_barras, activo')
+        .or('sku.ilike.%$t%,descripcion.ilike.%$t%,codigo_barras.ilike.%$t%')
+        .limit(20);
+    final vistos = <String>{};
+    final out = <Map<String, dynamic>>[];
+    // primero los que empiezan con lo escrito
+    final filas = List<Map<String, dynamic>>.from(res)..sort((a, b) {
+        final pa = (a['sku'] ?? '').toString().toUpperCase().startsWith(t) ? 0 : 1;
+        final pb = (b['sku'] ?? '').toString().toUpperCase().startsWith(t) ? 0 : 1;
+        return pa != pb ? pa - pb : (a['sku'] ?? '').toString().compareTo((b['sku'] ?? '').toString());
+      });
+    for (final f in filas) {
+      if (f['activo'] == false) continue;
+      final sku = (f['sku'] ?? '').toString().toUpperCase();
+      if (sku.isEmpty || !vistos.add(sku)) continue;
+      out.add({'sku': sku, 'descripcion': f['descripcion']});
+    }
+    return out;
+  }
+
+  /// [editar] = índice de una línea ya ingresada para corregirla antes de guardar el conteo.
+  Future<void> _invgenDialogoCiego({String? codigo, String sku = '', String lpn = '', int? editar}) async {
     final t = _invgenTarea;
     if (t == null) return;
     final esPicking = t['tipo'] == 'PICKING';
     _txtInvgenCodigo.clear();
-    final linea = await Navigator.of(context).push<Map<String, dynamic>>(MaterialPageRoute(
+    final enEdicion = editar != null && editar >= 0 && editar < _invgenLineas.length ? _invgenLineas[editar] : null;
+    final res = await Navigator.of(context).push<Map<String, dynamic>>(MaterialPageRoute(
       fullscreenDialog: true,
       builder: (_) => _PantallaConteoCiego(
         ubicacion: '${t['ubicacion']}',
@@ -461,7 +502,12 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
         pideLpn: true,
         etiquetaLpn: esPicking ? 'LPN (si tiene)' : 'LPN del pallet (vacío = sin etiqueta)',
         codigoInicial: codigo ?? '',
-        lpnRepetido: (lpn, sku, lote) => _invgenLineas.any((l) =>
+        skuInicial: sku,
+        lpnInicial: lpn,
+        lineaInicial: enEdicion,
+        sugerirProductos: _invgenSugerirProductos,
+        // la línea que se está editando no cuenta como repetida
+        lpnRepetido: (lpn, sku, lote) => _invgenLineas.any((l) => !identical(l, enEdicion) &&
             (l['lpn'] ?? '') == lpn && (l['sku'] ?? '') == sku && (l['lote'] ?? '') == lote),
         escanear: (campo, titulo) => _escanearParaCampo(campo, titulo),
         buscarProducto: (v) async {
@@ -478,11 +524,22 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
         },
       ),
     ));
-    if (linea != null && mounted) {
-      linea['motivo'] = null;
+    if (res != null && mounted) {
+      // una línea por lote (la pantalla permite 2, 3 o 4 lotes sin salir)
+      final nuevas = List<Map<String, dynamic>>.from(((res['lineas'] as List?) ?? [res]).map((e) => Map<String, dynamic>.from(e as Map)));
+      for (final l in nuevas) {
+        l['motivo'] = enEdicion?['motivo'];
+      }
       setState(() {
         _invgenOcupada = true;
-        _invgenLineas.add(linea);
+        final lineas = _invgenLineas;
+        final i = enEdicion == null ? -1 : lineas.indexWhere((l) => identical(l, enEdicion));
+        if (i >= 0) {
+          lineas.removeAt(i);
+          lineas.insertAll(i, nuevas);
+        } else {
+          lineas.addAll(nuevas);
+        }
       });
     }
   }
@@ -562,6 +619,75 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
     }
   }
 
+  /// Doble toque en la lista = la ubicación está VACÍA, sin entrar a su pantalla. Se guarda a los 4 segundos
+/// salvo que toque DESHACER.
+  Future<void> _invgenVaciaRapida(Map<String, dynamic> t) async {
+    final id = (t['id'] as num).toInt();
+    if (t['estado'] != 'PENDIENTE' || _guardandoInvgen || _invgenVaciasEnEspera.contains(id)) return;
+    if ((_invgenBorradores[id] ?? const []).isNotEmpty) {
+      _notificar('${t['ubicacion']} ya tiene líneas ingresadas: ábrala para guardarla.', color: Colors.orange);
+      return;
+    }
+    if ((t['en_uso_por'] ?? '').toString().isNotEmpty) {
+      _notificar('${t['ubicacion']} la está contando ${t['en_uso_por']}.', color: Colors.orange);
+      return;
+    }
+    try {   // equipo por pasillo (script 163): tomarla primero
+      await supabase.rpc('wms_invgen_tomar', params: {'p_tarea': id, 'p_usuario': _usuarioRf()});
+    } catch (e) {
+      if (t['compartida'] == true) {
+        _notificar(_mensajeError(e), color: Colors.orange);
+        _cargarInvgen();
+        return;
+      }
+    }
+    if (!mounted) return;
+    var deshacer = false;
+    setState(() => _invgenVaciasEnEspera.add(id));
+    final aviso = ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('${t['ubicacion']} se guarda como VACÍA', style: const TextStyle(fontWeight: FontWeight.bold)),
+      duration: const Duration(seconds: 4),
+      backgroundColor: const Color(0xFF334155),
+      action: SnackBarAction(label: 'DESHACER', textColor: const Color(0xFFFDE68A), onPressed: () => deshacer = true),
+    ));
+    await aviso.closed;
+    if (!mounted) return;
+    setState(() => _invgenVaciasEnEspera.remove(id));
+    if (deshacer) {
+      _notificar('${t['ubicacion']}: no se guardó.', color: const Color(0xFF475569));
+      return;
+    }
+    try {
+      final res = Map<String, dynamic>.from(await supabase.rpc('wms_invgen_registrar', params: {
+        'p_tarea': id, 'p_lineas': [], 'p_vacia': true, 'p_usuario': _usuarioRf(),
+      }) as Map);
+      _invgenBorradores.remove(id);
+      _notificar(res['estado'] == 'RECONTEO'
+              ? '${res['conteo'] ?? t['conteo']} guardado VACÍA. El supervisor revisará ${t['ubicacion']}.'
+              : '${t['ubicacion']} guardada VACÍA.',
+          color: const Color(0xFF047857));
+      await _cargarInvgen();
+    } catch (e, st) {
+      registrarErrorApp('INVENTARIO_GENERAL', e, st);
+      _notificar('No se guardó ${t['ubicacion']}: ${_mensajeError(e)}', color: const Color(0xFFB91C1C));
+    }
+  }
+
+  /// Escribir la ubicación completa la confirma sola (sin Enter).
+  void _invgenUbicacionEscrita(String v, {required bool enLista}) {
+    final u = _normalizarRackOCodigo(v.trim());
+    if (u.isEmpty) return;
+    if (enLista) {
+      final hay = _invgenTareas.any((x) => x['ubicacion'] == u && x['estado'] == 'PENDIENTE');
+      if (hay) {
+        _invgenBuscarUbicacionEscaneada(u);
+        _txtInvgenUbic.clear();
+      }
+    } else if (_invgenTarea != null && u == _invgenTarea!['ubicacion']) {
+      _invgenValidarUbicacion(u);
+    }
+  }
+
   Widget _construirVistaInventarioGeneral() {
     if (_invgenTarea != null) return _construirConteoInvgen();
     final total = _invgenTareas.length;
@@ -598,6 +724,8 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
               const SizedBox(height: 4),
               Text('Contadas $hechas de $total · faltan ${total - hechas}${reconteos > 0 ? ' · $reconteos reconteo(s)' : ''}',
                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+              const Text('Doble toque en una ubicación de la lista = VACÍA, sin entrar.',
+                  style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
               const SizedBox(height: 10),
               TextField(
                 controller: _txtInvgenUbic,
@@ -615,6 +743,7 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                     },
                   ),
                 ),
+                onChanged: (v) => _invgenUbicacionEscrita(v, enLista: true),
                 onSubmitted: (v) {
                   _invgenBuscarUbicacionEscaneada(v);
                   _txtInvgenUbic.clear();
@@ -669,9 +798,13 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                 borderRadius: BorderRadius.circular(8),
                 side: BorderSide(color: !pend ? const Color(0xFF86EFAC) : (ronda > 1 ? const Color(0xFFFB923C) : const Color(0xFFCBD5E1))),
               ),
-              child: ListTile(
-                dense: true,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
                 onTap: pend ? () => _abrirTareaInvgen(t) : null,
+                // doble toque = VACÍA sin entrar (se puede deshacer unos segundos)
+                onDoubleTap: pend ? () => _invgenVaciaRapida(t) : null,
+                child: ListTile(
+                dense: true,
                 leading: Icon(
                   !pend ? Icons.check_circle_rounded : (t['tipo'] == 'PICKING' ? Icons.shopping_basket_outlined : Icons.view_in_ar_outlined),
                   color: !pend ? const Color(0xFF16A34A) : const Color(0xFF4F46E5)),
@@ -680,11 +813,14 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                   '${t['conteo']} · ${_invgenNombreTipo((t['tipo'] ?? '').toString())}'
                   '${ronda > 1 ? ' · RECONTEO $ronda' : ''}'
                   '${!pend ? (t['resultado'] == 'VACIA' ? ' · VACÍA' : ' · contada') : ''}'
-                  '${enCurso ? ' · en curso' : ''}',
+                  '${enCurso ? ' · en curso' : ''}'
+                  '${_invgenVaciasEnEspera.contains((t['id'] as num).toInt()) ? ' · guardando VACÍA…' : ''}'
+                  '${pend && (t['en_uso_por'] ?? '').toString().isNotEmpty ? ' · EN USO POR ${t['en_uso_por']}' : (pend && t['compartida'] == true ? ' · equipo' : '')}',
                   style: TextStyle(fontSize: 11, color: ronda > 1 && pend ? const Color(0xFFC2410C) : const Color(0xFF475569),
                       fontWeight: ronda > 1 ? FontWeight.bold : FontWeight.normal),
                 ),
                 trailing: pend ? const Icon(Icons.chevron_right_rounded) : null,
+              ),
               ),
             );
           }),
@@ -739,6 +875,7 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                     },
                   ),
                 ),
+                onChanged: (v) => _invgenUbicacionEscrita(v, enLista: false),
                 onSubmitted: _invgenValidarUbicacion,
               ),
             ] else ...[
@@ -799,7 +936,14 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                       },
                     ),
                   ),
-                  onSubmitted: (v) => _invgenDialogoCiego(codigo: v),
+                  // un LPN completo (LPN-123456) o un SSCC de 18 dígitos abre solo, sin Enter
+                  onChanged: (v) {
+                    final c = v.trim().toUpperCase();
+                    if (RegExp(r'^LPN-?\d{6}$').hasMatch(c) || RegExp(r'^\d{18}$').hasMatch(c)) _invgenDialogoCiego(codigo: c);
+                  },
+                  onSubmitted: (v) {
+                    if (v.trim().isNotEmpty) _invgenDialogoCiego(codigo: v);
+                  },
                 ),
                 const SizedBox(height: 8),
                 // Sin botón "Agregar": se escanea y se abre de una (también para un segundo SKU en la ubicación)
@@ -820,7 +964,7 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                 ),
                 const Padding(
                   padding: EdgeInsets.only(top: 4),
-                  child: Text('Sin código de barras: escriba el SKU arriba y presione Enter.',
+                  child: Text('Un LPN completo se abre solo. Sin código de barras: escriba el SKU y presione Enter, o toque el botón y escríbalo (salen sugerencias).',
                       style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                 ),
                 if (lineas.isEmpty)
@@ -856,6 +1000,9 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                   ),
                   child: Row(children: [
                     Expanded(
+                      child: InkWell(
+                      // tocar la línea = corregirla antes de guardar el conteo
+                      onTap: _guardandoInvgen ? null : () => _invgenDialogoCiego(editar: en.key),
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text('${l['lpn'] != null ? '${l['lpn']} · ' : ''}${l['sku']}',
                             style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5)),
@@ -866,12 +1013,18 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                         if (l['motivo'] != null)
                           Text('Hallazgo: ${l['motivo']}', style: const TextStyle(fontSize: 10.5, color: Color(0xFFB91C1C))),
                       ]),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Corregir esta línea',
+                      icon: const Icon(Icons.edit_outlined, color: Color(0xFF475569), size: 20),
+                      onPressed: _guardandoInvgen ? null : () => _invgenDialogoCiego(editar: en.key),
                     ),
                     if (l['lpn'] != null)
                       IconButton(
-                        tooltip: 'Otro lote de este pallet',
+                        tooltip: 'Otro lote de este pallet (mismo SKU y LPN)',
                         icon: const Icon(Icons.library_add_rounded, color: Color(0xFF4338CA), size: 20),
-                        onPressed: () => _invgenDialogoCiego(codigo: l['lpn'].toString()),
+                        onPressed: () => _invgenDialogoCiego(sku: (l['sku'] ?? '').toString(), lpn: l['lpn'].toString()),
                       ),
                     IconButton(
                       icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFB91C1C), size: 20),

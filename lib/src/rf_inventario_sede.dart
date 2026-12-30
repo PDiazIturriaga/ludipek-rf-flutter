@@ -165,7 +165,7 @@ extension _RfInventarioSede on _TerminalRfScreenState {
 
   /// Conteo CIEGO: el contador ingresa lo que ve (SKU, lote, vencimiento, cajas y unidades).
   /// El sistema no muestra qué había ni los lotes esperados; solo completa la descripción y la caja del SKU.
-  Future<void> _peDialogoCiego({String? codigo}) async {
+  Future<void> _peDialogoCiego({String? codigo, String sku = ''}) async {
     final t = _peTarea;
     if (t == null) return;
     _txtPeCodigo.clear();
@@ -176,6 +176,7 @@ extension _RfInventarioSede on _TerminalRfScreenState {
         subtitulo: '${t['conteo'] ?? ''} · ${_peNombreTipo((t['tipo'] ?? '').toString())} · conteo ciego',
         color: const Color(0xFFB91C1C),
         codigoInicial: codigo ?? '',
+        skuInicial: sku,
         escanear: (campo, titulo) => _escanearParaCampo(campo, titulo),
         buscarProducto: (v) async {
           try {
@@ -191,10 +192,14 @@ extension _RfInventarioSede on _TerminalRfScreenState {
       ),
     ));
     if (linea != null && mounted) {
-      linea['multiplo'] = linea['caja'];
+      // una línea por lote (la pantalla permite varios lotes sin salir)
+      final nuevas = List<Map<String, dynamic>>.from(((linea['lineas'] as List?) ?? [linea]).map((e) => Map<String, dynamic>.from(e as Map)));
+      for (final l in nuevas) {
+        l['multiplo'] = l['caja'];
+      }
       setState(() {
         _peOcupada = true;
-        _peLineas.add(linea);
+        _peLineas.addAll(nuevas);
       });
     }
   }

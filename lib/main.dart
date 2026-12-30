@@ -219,7 +219,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.28.2';
+const String kVersionApp = '2026.12.30.1';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -500,6 +500,12 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   // Variables Módulo 3: Consulta y Conteo Cíclico
   final TextEditingController _txtScanConsulta = TextEditingController();
   List< Map<String, dynamic> > _resultadosConsulta = [];
+  // Cíclico por zona (módulo 3): zona cargada (MK, BE, ME, ESTANTE-GIWI, A, D-23…), filas ya revisadas
+  // y ubicaciones de la zona que el WMS tiene vacías (para registrar un pallet encontrado).
+  String _zonaCiclico = '';
+  final Set<int> _revisadosZonaCiclico = {};
+  List<String> _vaciasZonaCiclico = [];
+  final TextEditingController _txtZonaCiclico = TextEditingController();
 
   final TextEditingController _cicloUbicacionCtrl = TextEditingController();
   final TextEditingController _cicloLpnCtrl = TextEditingController();
@@ -750,6 +756,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   bool _invgenUbicacionValidada = false;
   bool? _invgenOcupada;                             // conteo ciego: lo responde el operador (null = aún no)
   final Map<int, List<Map<String, dynamic>>> _invgenBorradores = {};   // líneas por tarea (no se pierden al salir)
+  final Set<int> _invgenVaciasEnEspera = {};   // doble toque = VACÍA: esperan unos segundos por si se deshace
   final TextEditingController _txtInvgenUbic = TextEditingController();
   final TextEditingController _txtInvgenCodigo = TextEditingController();
 
