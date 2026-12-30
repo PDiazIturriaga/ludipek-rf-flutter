@@ -1435,13 +1435,17 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
       try {
         final resMaestra = await supabase
             .from('maestra_sku')
-            .select('sku, codigo_barras, descripcion, multiplo')
+            .select('sku, codigo_barras, descripcion, multiplo, marca, activo')
             .or('sku.ilike.%$q%,codigo_barras.ilike.%$q%,descripcion.ilike.%$q%')
-            .limit(10);
-        final List< Map<String, dynamic> > lista = [];
+            .limit(40);
+        List< Map<String, dynamic> > lista = [];
         final vistos = <String>{};
         for (final fila in resMaestra) {
           final skuM = (fila['sku'] ?? '').toString().toUpperCase();
+          if (fila['activo'] == false) continue;
+          // Material POP / trade marketing: no se baja a picking (folletos, exhibidores, bolsas de regalo…)
+          final marca = (fila['marca'] ?? '').toString().toUpperCase();
+          if (RegExp(r'MARKETING|\bPOP\b').hasMatch(marca)) continue;
           if (!vistos.add(skuM)) continue;   // una sola fila por SKU (la maestra tiene unidad y caja)
           lista.add({
             'sku': skuM,
@@ -1450,6 +1454,36 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
             'termina_con': skuM.endsWith(q),
             'exacto': skuM == q || skuM == '$q-FA',
           });
+        }
+        // Solo los que tienen stock PARA BAJAR en esta bodega: fuera del picking (altura o piso),
+        // sin contar merma, la antigua ZONA-PICKING ni lotes en cuarentena (QA).
+        if (lista.isNotEmpty) {
+          final st = await supabase
+              .from('bodega_inventario_ubicacion')
+              .select('sku, codigo_ubicacion, cantidad_unidades, lote, bodega')
+              .inFilter('sku', lista.map((e) => e['sku'].toString()).toList());
+          final filas = List<Map<String, dynamic>>.from(st).where((r) => _perteneceABodegaActiva(r)).toList();
+          // SKU que pickean en una zona (ESTANTE-GIWI, FARMACIA): su nivel 01 del rack es almacenamiento
+          final pickeanEnZona = filas
+              .where((r) => const ['ESTANTE-GIWI', 'FARMACIA'].contains((r['codigo_ubicacion'] ?? '').toString().trim().toUpperCase()))
+              .map((r) => (r['sku'] ?? '').toString().toUpperCase())
+              .toSet();
+          final paraBajar = <String, int>{};
+          for (final r in filas) {
+            final sku = (r['sku'] ?? '').toString().toUpperCase();
+            final ubi = (r['codigo_ubicacion'] ?? '').toString().trim().toUpperCase();
+            final unid = (r['cantidad_unidades'] as num?)?.toInt() ?? 0;
+            if (unid <= 0 || loteBloqueadoPorQa(r['lote']) || _esUbicacionMerma(ubi) || ubi == 'ZONA-PICKING') continue;
+            final esPick = pickeanEnZona.contains(sku)
+                ? const ['ESTANTE-GIWI', 'FARMACIA'].contains(ubi)
+                : _esUbicacionPicking(ubi);
+            if (esPick) continue;
+            paraBajar[sku] = (paraBajar[sku] ?? 0) + unid;
+          }
+          lista = lista.where((e) => paraBajar.containsKey(e['sku'])).toList();
+          for (final e in lista) {
+            e['para_bajar'] = paraBajar[e['sku']];
+          }
         }
         lista.sort((a, b) {
           final aE = a['exacto'] == true ? 1 : 0;

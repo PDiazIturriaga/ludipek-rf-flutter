@@ -970,7 +970,8 @@ extension _RfVistas on _TerminalRfScreenState {
                                           style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: Color(0xFF0F172A)),
                                         ),
                                         Text(
-                                          '${sug['descripcion']} (Múltiplo x${sug['multiplo']})',
+                                          '${sug['descripcion']} (Múltiplo x${sug['multiplo']})'
+                                          '${sug['para_bajar'] != null ? ' · ${sug['para_bajar']} UN para bajar' : ''}',
                                           style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,

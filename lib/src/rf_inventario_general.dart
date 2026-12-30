@@ -885,38 +885,8 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                 Text('Ubicación confirmada', style: TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.bold, fontSize: 12)),
               ]),
               const SizedBox(height: 8),
-              if (_invgenOcupada == null && lineas.isEmpty) ...[
-                const Text('2. ¿Cómo está la ubicación?', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Color(0xFF1E1B4B))),
-                const SizedBox(height: 8),
-                Row(children: [
-                  Expanded(
-                    child: SizedBox(
-                      height: 56,
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFF475569)),
-                        onPressed: _guardandoInvgen ? null : () => _invgenGuardar(vacia: true),
-                        icon: const Icon(Icons.check_box_outline_blank_rounded),
-                        label: const Text('VACÍA', style: TextStyle(fontWeight: FontWeight.bold)),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: SizedBox(
-                      height: 56,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF4338CA), foregroundColor: Colors.white),
-                        onPressed: () {
-                          setState(() => _invgenOcupada = true);
-                          _invgenDialogoCiego();
-                        },
-                        icon: const Icon(Icons.inventory_2_rounded),
-                        label: const Text('OCUPADA', style: TextStyle(fontWeight: FontWeight.bold)),
-                      ),
-                    ),
-                  ),
-                ]),
-              ] else ...[
+              // Sin el paso VACÍA / OCUPADA: se pasa directo a escanear (VACÍA = botón de abajo o doble toque en la lista)
+              ...[
                 Text(esPicking
                     ? '2. Agregue cada producto: SKU, lote, vencimiento y cantidad.'
                     : '2. Agregue cada pallet: LPN, SKU, lote, vencimiento y cantidad.',
@@ -967,20 +937,25 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                   child: Text('Un LPN completo se abre solo. Sin código de barras: escriba el SKU y presione Enter, o toque el botón y escríbalo (salen sugerencias).',
                       style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                 ),
-                if (lineas.isEmpty)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      onPressed: () => setState(() => _invgenOcupada = null),
-                      child: const Text('← Volver a elegir VACÍA u OCUPADA', style: TextStyle(fontSize: 12)),
+                if (lineas.isEmpty) ...[
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 42,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFF475569)),
+                      onPressed: _guardandoInvgen ? null : () => _invgenGuardar(vacia: true),
+                      icon: const Icon(Icons.check_box_outline_blank_rounded, size: 18),
+                      label: const Text('LA UBICACIÓN ESTÁ VACÍA', style: TextStyle(fontWeight: FontWeight.bold)),
                     ),
                   ),
+                ],
               ],
             ],
           ]),
         ),
         const SizedBox(height: 10),
-        if (_invgenUbicacionValidada && (_invgenOcupada == true || lineas.isNotEmpty))
+        if (_invgenUbicacionValidada && lineas.isNotEmpty)
           _TarjetaMovil(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('CONTADO EN ${t['ubicacion']}: ${lineas.length} línea(s) · $totalUn UN',
