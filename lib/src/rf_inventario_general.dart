@@ -486,11 +486,74 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
     return out;
   }
 
+  /// Sugerencias de SKU mientras se escribe en "Escanear LPN o producto" (pausa de 300 ms; gana la última búsqueda).
+  void _invgenSugerirCodigo(String v) {
+    _invgenSugTimer?.cancel();
+    final q = v.trim().toUpperCase();
+    // un LPN, un SSCC o un código de barras escaneado no piden sugerencias
+    if (q.length < 3 || q.startsWith('LPN') || q.startsWith('SSCC') || RegExp(r'^\d{8,}$').hasMatch(q)) {
+      if (_invgenSugCodigo.isNotEmpty) setState(() => _invgenSugCodigo = []);
+      return;
+    }
+    _invgenSugTimer = Timer(const Duration(milliseconds: 300), () async {
+      try {
+        final r = await _invgenSugerirProductos(q);
+        if (!mounted || _txtInvgenCodigo.text.trim().toUpperCase() != q) return;
+        setState(() {
+          _invgenSugCodigo = r.take(8).toList();
+          _invgenSugQuery = q;
+        });
+      } catch (_) {
+        // sin sugerencias se sigue con Enter / escáner
+      }
+    });
+  }
+
+  Widget _invgenListaSugCodigo() {
+    final q = _txtInvgenCodigo.text.trim().toUpperCase();
+    if (_invgenSugCodigo.isEmpty || q != _invgenSugQuery) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(top: 4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: const Color(0xFFC7D2FE)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(children: [
+        for (final s in _invgenSugCodigo)
+          InkWell(
+            onTap: () {
+              final sku = (s['sku'] ?? '').toString();
+              _invgenSugTimer?.cancel();
+              setState(() => _invgenSugCodigo = []);
+              FocusScope.of(context).unfocus();
+              _invgenDialogoCiego(sku: sku);
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              child: Row(children: [
+                const Icon(Icons.inventory_2_outlined, size: 18, color: Color(0xFF4338CA)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text.rich(TextSpan(children: [
+                    TextSpan(text: '${s['sku']}', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E1B4B))),
+                    TextSpan(text: '  ${s['descripcion'] ?? ''}', style: const TextStyle(color: Color(0xFF64748B))),
+                  ]), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                ),
+              ]),
+            ),
+          ),
+      ]),
+    );
+  }
+
   /// [editar] = índice de una línea ya ingresada para corregirla antes de guardar el conteo.
   Future<void> _invgenDialogoCiego({String? codigo, String sku = '', String lpn = '', int? editar}) async {
     final t = _invgenTarea;
     if (t == null) return;
     final esPicking = t['tipo'] == 'PICKING';
+    _invgenSugTimer?.cancel();
+    _invgenSugCodigo = [];
     _txtInvgenCodigo.clear();
     final enEdicion = editar != null && editar >= 0 && editar < _invgenLineas.length ? _invgenLineas[editar] : null;
     final res = await Navigator.of(context).push<Map<String, dynamic>>(MaterialPageRoute(
@@ -909,12 +972,17 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                   // un LPN completo (LPN-123456) o un SSCC de 18 dígitos abre solo, sin Enter
                   onChanged: (v) {
                     final c = v.trim().toUpperCase();
-                    if (RegExp(r'^LPN-?\d{6}$').hasMatch(c) || RegExp(r'^\d{18}$').hasMatch(c)) _invgenDialogoCiego(codigo: c);
+                    if (RegExp(r'^LPN-?\d{6}$').hasMatch(c) || RegExp(r'^\d{18}$').hasMatch(c)) {
+                      _invgenDialogoCiego(codigo: c);
+                    } else {
+                      _invgenSugerirCodigo(c);   // mientras se escribe salen los SKU parecidos
+                    }
                   },
                   onSubmitted: (v) {
                     if (v.trim().isNotEmpty) _invgenDialogoCiego(codigo: v);
                   },
                 ),
+                _invgenListaSugCodigo(),
                 const SizedBox(height: 8),
                 // Sin botón "Agregar": se escanea y se abre de una (también para un segundo SKU en la ubicación)
                 SizedBox(
@@ -934,7 +1002,7 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                 ),
                 const Padding(
                   padding: EdgeInsets.only(top: 4),
-                  child: Text('Un LPN completo se abre solo. Sin código de barras: escriba el SKU y presione Enter, o toque el botón y escríbalo (salen sugerencias).',
+                  child: Text('Un LPN completo se abre solo. Sin código de barras: escriba el SKU o parte del nombre y toque la sugerencia (o presione Enter).',
                       style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                 ),
                 if (lineas.isEmpty) ...[

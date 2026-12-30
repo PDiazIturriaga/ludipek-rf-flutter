@@ -219,7 +219,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.30.4';
+const String kVersionApp = '2026.12.30.5';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -623,6 +623,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> with WidgetsBinding
     camara.interceptarAtras(null);
     WidgetsBinding.instance.removeObserver(this);
     _timerAvisos?.cancel();
+    _invgenSugTimer?.cancel();
     _timerBorradores?.cancel();
     _guardarBorradores();   // último guardado al cerrar sesión
     _debounceSku?.cancel();
@@ -778,6 +779,9 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> with WidgetsBinding
   final Set<int> _invgenVaciasEnEspera = {};   // doble toque = VACÍA: esperan unos segundos por si se deshace
   final TextEditingController _txtInvgenUbic = TextEditingController();
   final TextEditingController _txtInvgenCodigo = TextEditingController();
+  List<Map<String, dynamic>> _invgenSugCodigo = [];   // sugerencias de SKU bajo "Escanear LPN o producto"
+  String _invgenSugQuery = '';                        // texto al que pertenecen esas sugerencias
+  Timer? _invgenSugTimer;
 
   static const List<String> _invgenMotivosHallazgo = [
     'Pallet/producto sin ubicar en el WMS',
