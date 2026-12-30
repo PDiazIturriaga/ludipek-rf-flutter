@@ -74,6 +74,8 @@ extension _RfBase on _TerminalRfScreenState {
         final clave = 'I${inv['evento_id']}-${inv['ultima_tarea']}-${inv['reconteos']}-${inv['equipo']}';
         if (todas || !_avisosVistos.contains(clave)) nuevos.add({...inv, 'tipo': 'INVGEN', '_clave': clave});
       }
+      _avisosDiagnostico = '${DateFormat('HH:mm:ss').format(DateTime.now())} · ${conteo.length} tarea(s) de conteo · '
+          '${inv == null ? 'sin inventario' : 'inventario ${inv['codigo']}'} · ${nuevos.length} por avisar';
       setState(() => _avisos = m);
       // Lo que ya está a la vista no se repite; queda "visto" recién cuando el operador lo atiende
       nuevos.removeWhere((x) => _avisosMostrados.contains(x['_clave']));
@@ -96,6 +98,7 @@ extension _RfBase on _TerminalRfScreenState {
       // si está en el menú, la tarjeta de tareas de conteo se actualiza de inmediato
       if (conteo.isNotEmpty) _refrescarTareasConteo();
     } catch (e, st) {
+      _avisosDiagnostico = '${DateFormat('HH:mm:ss').format(DateTime.now())} · error: ${e.toString().split('\n').first}';
       // Sin el script 166 no hay avisos: la app funciona igual. El primer error queda registrado para revisarlo.
       if (!_avisosErrorRegistrado) {
         _avisosErrorRegistrado = true;
@@ -104,6 +107,44 @@ extension _RfBase on _TerminalRfScreenState {
     } finally {
       _revisandoAvisos = false;
     }
+  }
+
+  /// Si en el PC se subió la versión mínima, el teléfono pide actualizar sin esperar al próximo inicio de sesión
+  /// (antes un celular con la app abierta seguía días con la versión vieja).
+  Future<void> _revisarVersionNueva() async {
+    if (!mounted || _avisoVersionAbierto) return;
+    final minima = await versionMinimaServidor();
+    if (!mounted || _avisoVersionAbierto || !versionDesactualizada(minima)) return;
+    _avisoVersionAbierto = true;
+    try {
+      await _guardarBorradores();   // lo que estaba haciendo queda guardado en el teléfono
+    } catch (_) {}
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: const Row(children: [
+            Icon(Icons.system_update_rounded, color: Color(0xFF1D4ED8)),
+            SizedBox(width: 8),
+            Expanded(child: Text('Hay una versión nueva', style: TextStyle(fontWeight: FontWeight.bold))),
+          ]),
+          content: Text('Se publicó la versión $minima y este teléfono tiene la $kVersionApp.\n\n'
+              'Lo que estaba haciendo quedó guardado en el teléfono. Después de actualizar, vuelva a entrar con su usuario.'),
+          actions: [
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D4ED8), foregroundColor: Colors.white),
+              onPressed: () => camara.recargarApp(),
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('ACTUALIZAR AHORA', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
+    );
+    _avisoVersionAbierto = false;
   }
 
   /// Tareas pendientes por módulo (para ordenar el menú y mostrar el contador)
@@ -131,6 +172,7 @@ extension _RfBase on _TerminalRfScreenState {
     _marcarAvisoVisto(a);
     setState(() => _avisoNuevo = null);
     final tipo = (a['tipo'] ?? '').toString();
+    if (tipo == 'PRUEBA') return;
     if (tipo == 'INVGEN') {
       _abrirModulo(16);
     } else if (tipo == 'VARIAS') {
@@ -157,6 +199,13 @@ extension _RfBase on _TerminalRfScreenState {
             if (r > 0) '$r reconteo(s)',
             if (e > 0) '$e de su equipo',
           ].join(' · '),
+        );
+      case 'PRUEBA':
+        return (
+          icono: Icons.notifications_active_rounded,
+          color: const Color(0xFF4338CA),
+          titulo: 'Aviso de prueba',
+          detalle: 'Si ve esta tarjeta, los avisos se muestran bien en este teléfono',
         );
       case 'VARIAS':
         return (
@@ -196,6 +245,18 @@ extension _RfBase on _TerminalRfScreenState {
       final lista = _avisosVistos.toList();
       await prefs.setStringList(_claveAvisosVistos, lista.length > 300 ? lista.sublist(lista.length - 300) : lista);
     } catch (_) {}
+  }
+
+  /// Menú lateral → "Probar aviso": muestra una tarjeta de prueba (con vibración y bip) y revisa las tareas al tiro.
+  void _probarAviso() {
+    final prueba = <String, dynamic>{'tipo': 'PRUEBA', '_clave': 'P${DateTime.now().millisecondsSinceEpoch}', '_hora': DateTime.now()};
+    HapticFeedback.vibrate();
+    camara.avisoTarea();
+    setState(() => _avisoNuevo = prueba);
+    _programarOcultarAviso(prueba);
+    _avisosPrimeraRevision = true;   // la próxima revisión vuelve a avisar todas las tareas pendientes
+    _avisosMostrados.clear();
+    Future.delayed(const Duration(seconds: 6), _revisarAvisos);
   }
 
   void _cerrarAviso() {

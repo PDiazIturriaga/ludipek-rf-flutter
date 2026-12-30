@@ -25,3 +25,5 @@ void interceptarAtras(Future<void> Function()? alVolver) {}
 void salirDeLaApp() {}
 
 void avisoTarea() {}
+
+void recargarApp() {}

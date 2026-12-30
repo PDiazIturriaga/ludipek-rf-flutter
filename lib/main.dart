@@ -220,7 +220,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.30.10';
+const String kVersionApp = '2026.12.30.12';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -412,6 +412,9 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> with WidgetsBinding
   bool _avisosVistosLeidos = false;
   final Set<String> _avisosMostrados = {};           // ya mostrados en esta sesión (quedan vistos al atenderlos)
   bool _avisosPrimeraRevision = true;                // al entrar se muestran todas las tareas pendientes
+  String _avisosDiagnostico = 'Aún no se revisa';   // última revisión de avisos (menú lateral → Probar aviso)
+  int _ticksVersion = 0;                             // cada 20 revisiones (5 min) se mira si hay versión nueva
+  bool _avisoVersionAbierto = false;
   bool _avisosErrorRegistrado = false;               // el primer error de avisos queda en Desarrollador → Errores
   bool _revisandoAvisos = false;                     // no se cruzan dos revisiones
   Map<String, dynamic>? _avisoNuevo;                 // aviso que se muestra arriba
@@ -540,7 +543,10 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> with WidgetsBinding
     // Avisos de tareas asignadas: al entrar, cada 15 segundos y al volver a la app (desbloquear / cambiar de app)
     WidgetsBinding.instance.addObserver(this);
     Future.delayed(const Duration(seconds: 2), _revisarAvisos);
-    _timerAvisos = Timer.periodic(const Duration(seconds: 15), (_) => _revisarAvisos());
+    _timerAvisos = Timer.periodic(const Duration(seconds: 15), (_) {
+      _revisarAvisos();
+      if (++_ticksVersion % 20 == 0) _revisarVersionNueva();   // versión nueva publicada: pide actualizar
+    });
     _cargarAsnsActivos();
     _cargarMaestraUbicaciones();
     _cargarOVsPendientes();
@@ -624,6 +630,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> with WidgetsBinding
     _appEnPrimerPlano = state == AppLifecycleState.resumed;
     if (_appEnPrimerPlano) {
       _revisarAvisos();
+      _revisarVersionNueva();
       if (_avisoNuevo != null) _programarOcultarAviso(_avisoNuevo!);   // el aviso que quedó abierto vuelve a contar
     } else {
       _timerOcultarAviso?.cancel();   // con la pantalla apagada el aviso no se recoge: sigue ahí al volver
@@ -1163,23 +1170,14 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> with WidgetsBinding
         // El aviso de tarea flota sobre la pantalla (tarjeta tipo notificación), no empuja el contenido
         body: Stack(children: [
           Positioned.fill(child: _mostrarMenuCentral ? _construirMenuCentral() : _vistaPorIndice(_tabActual)),
-          Positioned(
-            top: 8,
-            left: 10,
-            right: 10,
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 280),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              transitionBuilder: (child, anim) => SlideTransition(
-                position: Tween<Offset>(begin: const Offset(0, -1.3), end: Offset.zero).animate(anim),
-                child: FadeTransition(opacity: anim, child: child),
-              ),
-              child: _avisoNuevo == null
-                  ? const SizedBox.shrink(key: ValueKey('sin_aviso'))
-                  : KeyedSubtree(key: ValueKey('${_avisoNuevo!['_clave'] ?? _avisoNuevo!['cantidad']}'), child: _bannerAvisoTarea()),
+          // Sin animación: se dibuja directo (en algunos celulares la animación de entrada la dejaba invisible)
+          if (_avisoNuevo != null)
+            Positioned(
+              top: 8,
+              left: 10,
+              right: 10,
+              child: KeyedSubtree(key: ValueKey('${_avisoNuevo!['_clave'] ?? _avisoNuevo!['cantidad']}'), child: _bannerAvisoTarea()),
             ),
-          ),
         ]),
         // En la revisión de un pallet de traslado la lupa tapaba el botón RECIBIR PALLET: ahí no se muestra.
         floatingActionButton: (!_mostrarMenuCentral && ((_tabActual == 10 && _pasoTraslado == 2) || (_tabActual == 20 && _revLpn != null && _revResultado == null))) ? null : FloatingActionButton(

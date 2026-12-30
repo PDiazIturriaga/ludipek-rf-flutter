@@ -233,6 +233,13 @@ Future<String?> leerFoto(Uint8List bytes, String formatos) async {
   }
 }
 
+/// Recarga la página para tomar la versión nueva de la app.
+void recargarApp() {
+  try {
+    globalContext.callMethod<JSAny?>('eval'.toJS, 'location.reload()'.toJS);
+  } catch (_) {}
+}
+
 /// Aviso de tarea nueva: vibra (Chrome en Android) y suena un "bip" doble. Si el navegador no lo permite, no pasa nada.
 void avisoTarea() {
   try {
