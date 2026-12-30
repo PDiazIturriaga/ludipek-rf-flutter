@@ -23,3 +23,5 @@ Future<String?> leerFoto(Uint8List bytes, String formatos) async => null;
 void interceptarAtras(Future<void> Function()? alVolver) {}
 
 void salirDeLaApp() {}
+
+void avisoTarea() {}

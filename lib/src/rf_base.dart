@@ -47,8 +47,7 @@ extension _RfBase on _TerminalRfScreenState {
   String get _claveAvisosVistos => 'avisos_vistos|${_usuarioRf().toUpperCase()}|$bodegaActiva';
 
   Future<void> _revisarAvisos() async {
-    // Solo con la app a la vista: si el teléfono está bloqueado el aviso se guarda para cuando vuelva
-    if (!mounted || usuarioActivo == null || _revisandoAvisos || !_appEnPrimerPlano) return;
+    if (!mounted || usuarioActivo == null || _revisandoAvisos) return;
     _revisandoAvisos = true;
     try {
       if (!_avisosVistosLeidos) {
@@ -73,23 +72,32 @@ extension _RfBase on _TerminalRfScreenState {
         if (!_avisosVistos.contains(clave)) nuevos.add({...inv, 'tipo': 'INVGEN', '_clave': clave});
       }
       setState(() => _avisos = m);
-      if (nuevos.isEmpty) return;
-      _avisosVistos.addAll(nuevos.map((x) => x['_clave'].toString()));
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        final lista = _avisosVistos.toList();
-        await prefs.setStringList(_claveAvisosVistos, lista.length > 300 ? lista.sublist(lista.length - 300) : lista);
-      } catch (_) {}
-      HapticFeedback.vibrate();
-      if (!mounted) return;
-      final aviso = nuevos.length == 1 ? nuevos.first : <String, dynamic>{'tipo': 'VARIAS', 'cantidad': nuevos.length, '_clave': 'V${DateTime.now().millisecondsSinceEpoch}'};
+      // Lo que ya está a la vista no se repite; queda "visto" recién cuando el operador lo atiende
+      nuevos.removeWhere((x) => _avisosMostrados.contains(x['_clave']));
+      if (nuevos.isEmpty || !mounted) return;
+      _avisosMostrados.addAll(nuevos.map((x) => x['_clave'].toString()));
+      final previo = _avisoNuevo;
+      final claves = <String>[
+        ...((previo?['_claves'] as List?) ?? const []).map((e) => e.toString()),
+        ...nuevos.map((x) => x['_clave'].toString()),
+      ];
+      final aviso = (previo == null && nuevos.length == 1)
+          ? nuevos.first
+          : <String, dynamic>{'tipo': 'VARIAS', 'cantidad': claves.length, '_clave': 'V${DateTime.now().millisecondsSinceEpoch}'};
+      aviso['_claves'] = claves;
       aviso['_hora'] = DateTime.now();
+      HapticFeedback.vibrate();
+      camara.avisoTarea();   // Chrome: vibración y un "bip" para que se note aunque esté en otra pantalla
       setState(() => _avisoNuevo = aviso);
       _programarOcultarAviso(aviso);
       // si está en el menú, la tarjeta de tareas de conteo se actualiza de inmediato
       if (conteo.isNotEmpty) _refrescarTareasConteo();
-    } catch (_) {
-      // Sin el script 166 no hay avisos: la app funciona igual
+    } catch (e, st) {
+      // Sin el script 166 no hay avisos: la app funciona igual. El primer error queda registrado para revisarlo.
+      if (!_avisosErrorRegistrado) {
+        _avisosErrorRegistrado = true;
+        registrarErrorApp('AVISOS', e, st);
+      }
     } finally {
       _revisandoAvisos = false;
     }
@@ -117,6 +125,7 @@ extension _RfBase on _TerminalRfScreenState {
 
   Future<void> _abrirAviso(Map a) async {
     _timerOcultarAviso?.cancel();
+    _marcarAvisoVisto(a);
     setState(() => _avisoNuevo = null);
     final tipo = (a['tipo'] ?? '').toString();
     if (tipo == 'INVGEN') {
@@ -165,13 +174,30 @@ extension _RfBase on _TerminalRfScreenState {
   /// Se recoge solo al minuto con la app a la vista; la tarea sigue arriba en el menú con su contador
   void _programarOcultarAviso(Map<String, dynamic> aviso) {
     _timerOcultarAviso?.cancel();
+    if (!_appEnPrimerPlano) return;   // con la pantalla apagada no se recoge: sigue ahí al volver
     _timerOcultarAviso = Timer(const Duration(seconds: 60), () {
-      if (mounted && identical(_avisoNuevo, aviso)) setState(() => _avisoNuevo = null);
+      if (mounted && identical(_avisoNuevo, aviso)) {
+        _marcarAvisoVisto(aviso);
+        setState(() => _avisoNuevo = null);
+      }
     });
+  }
+
+  /// El aviso queda "visto" (no se repite) recién cuando el operador lo abre, lo descarta o estuvo 1 minuto a la vista
+  Future<void> _marcarAvisoVisto(Map? aviso) async {
+    final claves = ((aviso?['_claves'] as List?) ?? const []).map((e) => e.toString()).toList();
+    if (claves.isEmpty) return;
+    _avisosVistos.addAll(claves);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final lista = _avisosVistos.toList();
+      await prefs.setStringList(_claveAvisosVistos, lista.length > 300 ? lista.sublist(lista.length - 300) : lista);
+    } catch (_) {}
   }
 
   void _cerrarAviso() {
     _timerOcultarAviso?.cancel();
+    _marcarAvisoVisto(_avisoNuevo);
     setState(() => _avisoNuevo = null);
   }
 

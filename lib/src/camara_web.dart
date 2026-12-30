@@ -233,6 +233,32 @@ Future<String?> leerFoto(Uint8List bytes, String formatos) async {
   }
 }
 
+/// Aviso de tarea nueva: vibra (Chrome en Android) y suena un "bip" doble. Si el navegador no lo permite, no pasa nada.
+void avisoTarea() {
+  try {
+    globalContext.callMethod<JSAny?>('eval'.toJS, r'''
+(function () {
+  try { if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 500]); } catch (e) {}
+  try {
+    var C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return;
+    var ctx = window.__ldpAudio || (window.__ldpAudio = new C());
+    if (ctx.state === 'suspended') ctx.resume();
+    [0, 0.25].forEach(function (t0) {
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = 880;
+      g.gain.setValueAtTime(0.0001, ctx.currentTime + t0);
+      g.gain.exponentialRampToValueAtTime(0.35, ctx.currentTime + t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + t0 + 0.18);
+      o.connect(g); g.connect(ctx.destination);
+      o.start(ctx.currentTime + t0); o.stop(ctx.currentTime + t0 + 0.2);
+    });
+  } catch (e) {}
+})();
+'''.toJS);
+  } catch (_) {}
+}
+
 /// "Atrás" del teléfono en Chrome: index.html lo intercepta y llama a esta función (null = nadie escucha).
 void interceptarAtras(Future<void> Function()? alVolver) {
   try {
