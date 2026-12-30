@@ -71,6 +71,7 @@ class _PantallaConteoCiegoState extends State<_PantallaConteoCiego> {
   List<Map<String, dynamic>> _sugerencias = [];
   Timer? _debounceSug;
   String _ultimaSugerida = '';
+  String _buscandoValor = '';
 
   int get _caja => ((_prod?['caja'] as num?) ?? 1).toInt() < 1 ? 1 : ((_prod?['caja'] as num?) ?? 1).toInt();
   int get _display => ((_prod?['display'] as num?) ?? 0).toInt();
@@ -79,8 +80,14 @@ class _PantallaConteoCiegoState extends State<_PantallaConteoCiego> {
   void initState() {
     super.initState();
     _focoSku.addListener(() {
-      // Si escribe el SKU y pasa a otro campo sin presionar Enter, se busca igual
-      if (!_focoSku.hasFocus && _prod == null && _txtSku.text.trim().isNotEmpty) _buscar(_txtSku.text);
+      // Si escribe el SKU y pasa a otro campo sin presionar Enter, se busca igual. Se espera un momento:
+      // si lo que hizo fue tocar una sugerencia, se busca esa (no lo que alcanzó a escribir, ej. "HYPO").
+      if (_focoSku.hasFocus) return;
+      Future.delayed(const Duration(milliseconds: 350), () {
+        if (!mounted || _focoSku.hasFocus || _prod != null || _buscando) return;
+        if (_sugerencias.isNotEmpty && _txtSku.text.trim().toUpperCase() == _ultimaSugerida) return;
+        if (_txtSku.text.trim().isNotEmpty) _buscar(_txtSku.text);
+      });
     });
     final c0 = widget.codigoInicial.trim().toUpperCase();
     final sku0 = widget.skuInicial.trim().toUpperCase();
@@ -133,7 +140,9 @@ class _PantallaConteoCiegoState extends State<_PantallaConteoCiego> {
       if ((gs1['lote'] ?? '').isNotEmpty) _txtLote.text = gs1['lote']!;
       if ((gs1['vencimiento'] ?? '').isNotEmpty) _txtVenc.text = gs1['vencimiento']!;
     }
-    if (v.isEmpty || _buscando || (_prod != null && v == _prod!['sku'].toString().toUpperCase())) return;
+    if (v.isEmpty || (_prod != null && v == _prod!['sku'].toString().toUpperCase())) return;
+    if (_buscando && v == _buscandoValor) return;
+    _buscandoValor = v;   // la búsqueda más nueva manda: una anterior que llegue después se descarta
     setState(() {
       _buscando = true;
       _aviso = '';
@@ -144,7 +153,7 @@ class _PantallaConteoCiegoState extends State<_PantallaConteoCiego> {
     } catch (e) {
       r = {'aviso': 'No se pudo buscar el producto: $e'};
     }
-    if (!mounted) return;
+    if (!mounted || _buscandoValor != v) return;
     setState(() {
       _buscando = false;
       if (r != null && r['sku'] != null) {
@@ -429,6 +438,7 @@ class _PantallaConteoCiegoState extends State<_PantallaConteoCiego> {
                           style: const TextStyle(fontSize: 11.5)),
                       onTap: () {
                         final sku = (sg['sku'] ?? '').toString().toUpperCase();
+                        _debounceSug?.cancel();
                         setState(() {
                           _txtSku.text = sku;
                           _sugerencias = [];
