@@ -220,7 +220,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.30.9';
+const String kVersionApp = '2026.12.30.10';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -411,6 +411,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> with WidgetsBinding
   final Set<String> _avisosVistos = {};              // tareas ya avisadas (se guardan en el teléfono)
   bool _avisosVistosLeidos = false;
   final Set<String> _avisosMostrados = {};           // ya mostrados en esta sesión (quedan vistos al atenderlos)
+  bool _avisosPrimeraRevision = true;                // al entrar se muestran todas las tareas pendientes
   bool _avisosErrorRegistrado = false;               // el primer error de avisos queda en Desarrollador → Errores
   bool _revisandoAvisos = false;                     // no se cruzan dos revisiones
   Map<String, dynamic>? _avisoNuevo;                 // aviso que se muestra arriba

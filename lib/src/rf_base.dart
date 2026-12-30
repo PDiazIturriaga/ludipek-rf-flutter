@@ -63,13 +63,16 @@ extension _RfBase on _TerminalRfScreenState {
       final conteo = List<Map<String, dynamic>>.from(((m['conteo'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)));
       final inv = m['invgen'] == null ? null : Map<String, dynamic>.from(m['invgen'] as Map);
       final nuevos = <Map<String, dynamic>>[];
+      // Al entrar (primera revisión de la sesión) se avisan TODAS las tareas pendientes, aunque ya se hayan visto antes
+      final todas = _avisosPrimeraRevision;
+      _avisosPrimeraRevision = false;
       for (final t in conteo) {
-        if (!_avisosVistos.contains('C${t['id']}')) nuevos.add({...t, '_clave': 'C${t['id']}'});
+        if (todas || !_avisosVistos.contains('C${t['id']}')) nuevos.add({...t, '_clave': 'C${t['id']}'});
       }
       if (inv != null) {
         // un aviso por inventario y cada vez que le asignan más ubicaciones (o un reconteo)
         final clave = 'I${inv['evento_id']}-${inv['ultima_tarea']}-${inv['reconteos']}-${inv['equipo']}';
-        if (!_avisosVistos.contains(clave)) nuevos.add({...inv, 'tipo': 'INVGEN', '_clave': clave});
+        if (todas || !_avisosVistos.contains(clave)) nuevos.add({...inv, 'tipo': 'INVGEN', '_clave': clave});
       }
       setState(() => _avisos = m);
       // Lo que ya está a la vista no se repite; queda "visto" recién cuando el operador lo atiende
