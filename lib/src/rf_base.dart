@@ -47,7 +47,8 @@ extension _RfBase on _TerminalRfScreenState {
   String get _claveAvisosVistos => 'avisos_vistos|${_usuarioRf().toUpperCase()}|$bodegaActiva';
 
   Future<void> _revisarAvisos() async {
-    if (!mounted || usuarioActivo == null || _revisandoAvisos) return;
+    // Solo con la app a la vista: si el teléfono está bloqueado el aviso se guarda para cuando vuelva
+    if (!mounted || usuarioActivo == null || _revisandoAvisos || !_appEnPrimerPlano) return;
     _revisandoAvisos = true;
     try {
       if (!_avisosVistosLeidos) {
@@ -84,11 +85,7 @@ extension _RfBase on _TerminalRfScreenState {
       final aviso = nuevos.length == 1 ? nuevos.first : <String, dynamic>{'tipo': 'VARIAS', 'cantidad': nuevos.length, '_clave': 'V${DateTime.now().millisecondsSinceEpoch}'};
       aviso['_hora'] = DateTime.now();
       setState(() => _avisoNuevo = aviso);
-      // se recoge solo a los 15 s; la tarea sigue arriba en el menú con su contador
-      _timerOcultarAviso?.cancel();
-      _timerOcultarAviso = Timer(const Duration(seconds: 15), () {
-        if (mounted && identical(_avisoNuevo, aviso)) setState(() => _avisoNuevo = null);
-      });
+      _programarOcultarAviso(aviso);
       // si está en el menú, la tarjeta de tareas de conteo se actualiza de inmediato
       if (conteo.isNotEmpty) _refrescarTareasConteo();
     } catch (_) {
@@ -163,6 +160,14 @@ extension _RfBase on _TerminalRfScreenState {
       default:
         return (icono: Icons.view_week_rounded, color: const Color(0xFF1D4ED8), titulo: _tituloTareaConteo(a), detalle: 'Conteo cíclico del pasillo');
     }
+  }
+
+  /// Se recoge solo al minuto con la app a la vista; la tarea sigue arriba en el menú con su contador
+  void _programarOcultarAviso(Map<String, dynamic> aviso) {
+    _timerOcultarAviso?.cancel();
+    _timerOcultarAviso = Timer(const Duration(seconds: 60), () {
+      if (mounted && identical(_avisoNuevo, aviso)) setState(() => _avisoNuevo = null);
+    });
   }
 
   void _cerrarAviso() {

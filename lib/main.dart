@@ -219,7 +219,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.30.6';
+const String kVersionApp = '2026.12.30.7';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -412,6 +412,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> with WidgetsBinding
   bool _revisandoAvisos = false;                     // no se cruzan dos revisiones
   Map<String, dynamic>? _avisoNuevo;                 // aviso que se muestra arriba
   Timer? _timerOcultarAviso;                         // el aviso flotante se recoge solo (la tarea sigue en el menú)
+  bool _appEnPrimerPlano = true;                     // con la pantalla apagada o en otra app no se gastan avisos
 
 
   int _tabActual = 0;
@@ -616,7 +617,13 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> with WidgetsBinding
   /// Al volver a la app (pantalla desbloqueada o se vuelve desde otra app) se revisan las tareas al tiro
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _revisarAvisos();
+    _appEnPrimerPlano = state == AppLifecycleState.resumed;
+    if (_appEnPrimerPlano) {
+      _revisarAvisos();
+      if (_avisoNuevo != null) _programarOcultarAviso(_avisoNuevo!);   // el aviso que quedó abierto vuelve a contar
+    } else {
+      _timerOcultarAviso?.cancel();   // con la pantalla apagada el aviso no se recoge: sigue ahí al volver
+    }
   }
 
   @override
