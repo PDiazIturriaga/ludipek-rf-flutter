@@ -47,7 +47,8 @@ extension _RfBase on _TerminalRfScreenState {
   String get _claveAvisosVistos => 'avisos_vistos|${_usuarioRf().toUpperCase()}|$bodegaActiva';
 
   Future<void> _revisarAvisos() async {
-    if (!mounted || usuarioActivo == null) return;
+    if (!mounted || usuarioActivo == null || _revisandoAvisos) return;
+    _revisandoAvisos = true;
     try {
       if (!_avisosVistosLeidos) {
         _avisosVistosLeidos = true;
@@ -85,6 +86,8 @@ extension _RfBase on _TerminalRfScreenState {
       if (conteo.isNotEmpty) _refrescarTareasConteo();
     } catch (_) {
       // Sin el script 166 no hay avisos: la app funciona igual
+    } finally {
+      _revisandoAvisos = false;
     }
   }
 

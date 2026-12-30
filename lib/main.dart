@@ -219,7 +219,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.30.3';
+const String kVersionApp = '2026.12.30.4';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -390,7 +390,7 @@ class TerminalRfScreen extends StatefulWidget {
   State<TerminalRfScreen> createState() => _TerminalRfScreenState();
 }
 
-class _TerminalRfScreenState extends State<TerminalRfScreen> {
+class _TerminalRfScreenState extends State<TerminalRfScreen> with WidgetsBindingObserver {
   // ==================================================
   // VARIABLE DE ESTADO PARA MODIFICACIÓN DE CONTEO
   // ==================================================
@@ -409,6 +409,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   Map<String, dynamic> _avisos = const {};          // última respuesta de wms_mis_avisos
   final Set<String> _avisosVistos = {};              // tareas ya avisadas (se guardan en el teléfono)
   bool _avisosVistosLeidos = false;
+  bool _revisandoAvisos = false;                     // no se cruzan dos revisiones
   Map<String, dynamic>? _avisoNuevo;                 // aviso que se muestra arriba
 
 
@@ -530,9 +531,10 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     super.initState();
     camara.interceptarAtras(_atrasNavegador);
     if (esBodegaPeru(bodegaActiva)) return;   // Perú: menú normal con su módulo; no se cargan datos de Chile
-    // Avisos de tareas asignadas: al entrar y luego cada 45 segundos
-    Future.delayed(const Duration(seconds: 3), _revisarAvisos);
-    _timerAvisos = Timer.periodic(const Duration(seconds: 45), (_) => _revisarAvisos());
+    // Avisos de tareas asignadas: al entrar, cada 15 segundos y al volver a la app (desbloquear / cambiar de app)
+    WidgetsBinding.instance.addObserver(this);
+    Future.delayed(const Duration(seconds: 2), _revisarAvisos);
+    _timerAvisos = Timer.periodic(const Duration(seconds: 15), (_) => _revisarAvisos());
     _cargarAsnsActivos();
     _cargarMaestraUbicaciones();
     _cargarOVsPendientes();
@@ -610,9 +612,16 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   }
 
 
+  /// Al volver a la app (pantalla desbloqueada o se vuelve desde otra app) se revisan las tareas al tiro
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _revisarAvisos();
+  }
+
   @override
   void dispose() {
     camara.interceptarAtras(null);
+    WidgetsBinding.instance.removeObserver(this);
     _timerAvisos?.cancel();
     _timerBorradores?.cancel();
     _guardarBorradores();   // último guardado al cerrar sesión
@@ -1121,7 +1130,10 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
               IconButton(
                 tooltip: 'Volver al Menú Principal',
                 icon: const Icon(Icons.home_rounded, color: Colors.white),
-                onPressed: () => setState(() => _mostrarMenuCentral = true),
+                onPressed: () {
+                  setState(() => _mostrarMenuCentral = true);
+                  _revisarAvisos();   // el menú muestra al tiro los módulos con tareas
+                },
               ),
             Container(
               margin: const EdgeInsets.only(right: 12),
