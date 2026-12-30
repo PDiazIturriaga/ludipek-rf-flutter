@@ -39,6 +39,135 @@ extension _RfBase on _TerminalRfScreenState {
     }
   }
 
+  // ===================================================================
+  // AVISOS DE TAREAS ASIGNADAS (script 166): inventario general, cíclico (pasillo o SKU) y vacías.
+  // Cada 45 s se pregunta al servidor; lo nuevo aparece arriba en cualquier pantalla y el teléfono vibra.
+  // Tocar el aviso abre el módulo de la tarea. En el menú, los módulos con tareas quedan primero.
+  // ===================================================================
+  String get _claveAvisosVistos => 'avisos_vistos|${_usuarioRf().toUpperCase()}|$bodegaActiva';
+
+  Future<void> _revisarAvisos() async {
+    if (!mounted || usuarioActivo == null) return;
+    try {
+      if (!_avisosVistosLeidos) {
+        _avisosVistosLeidos = true;
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          _avisosVistos.addAll(prefs.getStringList(_claveAvisosVistos) ?? const []);
+        } catch (_) {}
+      }
+      final res = await rpcLectura('wms_mis_avisos', {'p_bodega': bodegaActiva, 'p_usuario': _usuarioRf()});
+      if (!mounted || res == null) return;
+      final m = Map<String, dynamic>.from(res as Map);
+      final conteo = List<Map<String, dynamic>>.from(((m['conteo'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)));
+      final inv = m['invgen'] == null ? null : Map<String, dynamic>.from(m['invgen'] as Map);
+      final nuevos = <Map<String, dynamic>>[];
+      for (final t in conteo) {
+        if (!_avisosVistos.contains('C${t['id']}')) nuevos.add({...t, '_clave': 'C${t['id']}'});
+      }
+      if (inv != null) {
+        // un aviso por inventario y cada vez que le asignan más ubicaciones (o un reconteo)
+        final clave = 'I${inv['evento_id']}-${inv['ultima_tarea']}-${inv['reconteos']}-${inv['equipo']}';
+        if (!_avisosVistos.contains(clave)) nuevos.add({...inv, 'tipo': 'INVGEN', '_clave': clave});
+      }
+      setState(() => _avisos = m);
+      if (nuevos.isEmpty) return;
+      _avisosVistos.addAll(nuevos.map((x) => x['_clave'].toString()));
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final lista = _avisosVistos.toList();
+        await prefs.setStringList(_claveAvisosVistos, lista.length > 300 ? lista.sublist(lista.length - 300) : lista);
+      } catch (_) {}
+      HapticFeedback.vibrate();
+      if (!mounted) return;
+      setState(() => _avisoNuevo = nuevos.length == 1 ? nuevos.first : {'tipo': 'VARIAS', 'cantidad': nuevos.length});
+      // si está en el menú, la tarjeta de tareas de conteo se actualiza de inmediato
+      if (conteo.isNotEmpty) _refrescarTareasConteo();
+    } catch (_) {
+      // Sin el script 166 no hay avisos: la app funciona igual
+    }
+  }
+
+  /// Tareas pendientes por módulo (para ordenar el menú y mostrar el contador)
+  int _tareasPendientesModulo(int idx) {
+    final conteo = (_avisos['conteo'] as List?) ?? const [];
+    int porTipo(String t) => conteo.where((x) => (x as Map)['tipo'] == t).length;
+    switch (idx) {
+      case 16:
+        final inv = _avisos['invgen'] as Map?;
+        if (inv == null) return 0;
+        return ((inv['pendientes'] as num?) ?? 0).toInt() + ((inv['reconteos'] as num?) ?? 0).toInt() + ((inv['equipo'] as num?) ?? 0).toInt();
+      case 3:
+        return porTipo('PASILLO');
+      case 7:
+        return porTipo('SKU');
+      case 6:
+        return porTipo('VACIAS');
+      default:
+        return 0;
+    }
+  }
+
+  String _textoAviso(Map a) {
+    switch ((a['tipo'] ?? '').toString()) {
+      case 'INVGEN':
+        final p = ((a['pendientes'] as num?) ?? 0).toInt();
+        final r = ((a['reconteos'] as num?) ?? 0).toInt();
+        final e = ((a['equipo'] as num?) ?? 0).toInt();
+        return 'Inventario general ${a['codigo'] ?? ''}: ${[
+          if (p > 0) '$p ubicación(es) por contar',
+          if (r > 0) '$r reconteo(s)',
+          if (e > 0) '$e de su equipo',
+        ].join(' · ')}';
+      case 'VARIAS':
+        return 'Tiene ${a['cantidad']} tareas nuevas. Toque para verlas.';
+      default:
+        return 'Nueva tarea: ${_tituloTareaConteo(a)}';
+    }
+  }
+
+  Future<void> _abrirAviso(Map a) async {
+    setState(() => _avisoNuevo = null);
+    final tipo = (a['tipo'] ?? '').toString();
+    if (tipo == 'INVGEN') {
+      _abrirModulo(16);
+    } else if (tipo == 'VARIAS') {
+      setState(() => _mostrarMenuCentral = true);   // en el menú quedan arriba los módulos con tareas
+      _refrescarTareasConteo();
+    } else {
+      await _abrirTareaConteo(a);
+    }
+  }
+
+  Widget _bannerAvisoTarea() {
+    final a = _avisoNuevo!;
+    return Material(
+      color: const Color(0xFF4338CA),
+      child: InkWell(
+        onTap: () => _abrirAviso(a),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 4, 10),
+          child: Row(children: [
+            const Icon(Icons.notifications_active_rounded, color: Color(0xFFFDE68A)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                const Text('TAREA ASIGNADA', style: TextStyle(color: Color(0xFFC7D2FE), fontSize: 10.5, fontWeight: FontWeight.w900)),
+                Text(_textoAviso(a), style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+              ]),
+            ),
+            const Text('ABRIR', style: TextStyle(color: Color(0xFFFDE68A), fontWeight: FontWeight.w900, fontSize: 12.5)),
+            IconButton(
+              tooltip: 'Cerrar aviso',
+              icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 20),
+              onPressed: () => setState(() => _avisoNuevo = null),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
   /// Después de contar: vuelve a leer el avance de las tareas (sin esperar el minuto del menú)
   void _refrescarTareasConteo() {
     _tareasConteoLeidas = DateTime.now();

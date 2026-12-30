@@ -219,7 +219,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.30.2';
+const String kVersionApp = '2026.12.30.3';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -404,6 +404,12 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   List<Map<String, dynamic>> _misTareasConteo = [];
   DateTime? _tareasConteoLeidas;
   bool _hayVersionNueva = false;
+  // Avisos de tareas asignadas (script 166): se revisan cada 45 s en cualquier pantalla
+  Timer? _timerAvisos;
+  Map<String, dynamic> _avisos = const {};          // última respuesta de wms_mis_avisos
+  final Set<String> _avisosVistos = {};              // tareas ya avisadas (se guardan en el teléfono)
+  bool _avisosVistosLeidos = false;
+  Map<String, dynamic>? _avisoNuevo;                 // aviso que se muestra arriba
 
 
   int _tabActual = 0;
@@ -524,6 +530,9 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     super.initState();
     camara.interceptarAtras(_atrasNavegador);
     if (esBodegaPeru(bodegaActiva)) return;   // Perú: menú normal con su módulo; no se cargan datos de Chile
+    // Avisos de tareas asignadas: al entrar y luego cada 45 segundos
+    Future.delayed(const Duration(seconds: 3), _revisarAvisos);
+    _timerAvisos = Timer.periodic(const Duration(seconds: 45), (_) => _revisarAvisos());
     _cargarAsnsActivos();
     _cargarMaestraUbicaciones();
     _cargarOVsPendientes();
@@ -604,6 +613,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   @override
   void dispose() {
     camara.interceptarAtras(null);
+    _timerAvisos?.cancel();
     _timerBorradores?.cancel();
     _guardarBorradores();   // último guardado al cerrar sesión
     _debounceSku?.cancel();
@@ -1121,7 +1131,10 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
             ),
           ],
         ),
-        body: _mostrarMenuCentral ? _construirMenuCentral() : _vistaPorIndice(_tabActual),
+        body: Column(children: [
+          if (_avisoNuevo != null) _bannerAvisoTarea(),
+          Expanded(child: _mostrarMenuCentral ? _construirMenuCentral() : _vistaPorIndice(_tabActual)),
+        ]),
         // En la revisión de un pallet de traslado la lupa tapaba el botón RECIBIR PALLET: ahí no se muestra.
         floatingActionButton: (!_mostrarMenuCentral && ((_tabActual == 10 && _pasoTraslado == 2) || (_tabActual == 20 && _revLpn != null && _revResultado == null))) ? null : FloatingActionButton(
           onPressed: _abrirConsultaUniversal,

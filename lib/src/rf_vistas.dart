@@ -86,8 +86,19 @@ extension _RfVistas on _TerminalRfScreenState {
                   child: Text('Su usuario todavía no tiene módulos liberados. Pida acceso al administrador (Admin › Usuarios en el PC).',
                       style: TextStyle(color: Color(0xFF475569))),
                 ),
-              ...botones.where((b) => _tienePermisoModulo(b['indice'] as int)).map((b) {
+              // Los módulos con tareas asignadas quedan primero (orden estable para el resto)
+              ...(() {
+                final visibles = botones.where((b) => _tienePermisoModulo(b['indice'] as int)).toList();
+                final orden = {for (final e in visibles.asMap().entries) e.value['indice'] as int: e.key};
+                visibles.sort((a, b) {
+                  final ta = _tareasPendientesModulo(a['indice'] as int) > 0 ? 0 : 1;
+                  final tb = _tareasPendientesModulo(b['indice'] as int) > 0 ? 0 : 1;
+                  return ta != tb ? ta - tb : orden[a['indice'] as int]! - orden[b['indice'] as int]!;
+                });
+                return visibles;
+              })().map((b) {
                 final int idx = b['indice'] as int;
+                final int pendientesModulo = _tareasPendientesModulo(idx);
                 final Color colorPrincipal = b['color'] as Color;
                 final Color colorFondo = b['fondo'] as Color;
                 return Padding(
@@ -108,6 +119,13 @@ extension _RfVistas on _TerminalRfScreenState {
                           Container(width: 62, height: 62, decoration: BoxDecoration(color: colorFondo, borderRadius: BorderRadius.circular(14)), child: Icon(b['icono'] as IconData, color: colorPrincipal, size: 34)),
                           const SizedBox(width: 16),
                           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(b['titulo'] as String, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: colorPrincipal)), const SizedBox(height: 4), Text(b['subtitulo'] as String, style: const TextStyle(fontSize: 12, color: Color(0xFF475569)))])),
+                          if (pendientesModulo > 0)
+                            Container(
+                              margin: const EdgeInsets.only(right: 8),
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                              decoration: BoxDecoration(color: const Color(0xFFDC2626), borderRadius: BorderRadius.circular(20)),
+                              child: Text('$pendientesModulo', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12.5)),
+                            ),
                           Icon(Icons.arrow_forward_ios_rounded, color: colorPrincipal, size: 20),
                         ],
                       ),
