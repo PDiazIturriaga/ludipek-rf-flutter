@@ -152,7 +152,9 @@ extension _RfAlmacenamiento on _TerminalRfScreenState {
     final zona = zonaRaw.trim().toUpperCase().replaceAll(RegExp(r'-+$'), '');
     if (zona.isEmpty) return;
     // Código completo (ESTANTE-GIWI, MK-01-01) = esa ubicación; prefijo (MK, A, D-23) = todo lo que empieza así
-    final exacta = zona.contains('GIWI') || RegExp(r'^[A-Z]{1,2}-\d{2}-\d{2}$').hasMatch(zona);
+    // También es exacta si la ubicación existe tal cual (Perú: E1-03-03, P1-05, R-01-02)
+    final exacta = zona.contains('GIWI') || RegExp(r'^[A-Z][A-Z0-9]?-\d{2}-\d{2}$').hasMatch(zona) ||
+        _maestraUbicaciones.any((u) => u.trim().toUpperCase() == zona);
     bool deLaZona(String u) {
       final c = u.trim().toUpperCase();
       return exacta ? c == zona : c.startsWith('$zona-');

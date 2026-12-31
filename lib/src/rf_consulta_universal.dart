@@ -340,15 +340,6 @@ extension _RfConsultaUniversal on _TerminalRfScreenState {
             },
           ),
           ListTile(
-            leading: const Icon(Icons.notifications_active_outlined, color: Color(0xFF4338CA)),
-            title: const Text('Probar aviso'),
-            subtitle: Text('v$kVersionApp · $_avisosDiagnostico', style: const TextStyle(fontSize: 11)),
-            onTap: () {
-              Navigator.of(context).pop();   // cierra el menú lateral
-              _probarAviso();
-            },
-          ),
-          ListTile(
             leading: const Icon(Icons.key_rounded, color: Color(0xFF1D4ED8)),
             title: const Text('Cambiar mi clave'),
             onTap: () {
