@@ -705,15 +705,21 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
       }
     }
     if (!mounted) return;
-    var deshacer = false;
+    var deshacer = false, cerrado = false;
     setState(() => _invgenVaciasEnEspera.add(id));
-    final aviso = ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+    // Un aviso con botón (DESHACER) no se cierra solo en el Flutter actual: quedaba esperando para siempre.
+    // El plazo lo lleva un reloj propio; si toca otra ubicación, el aviso anterior se cierra y esa se guarda.
+    final mensajero = ScaffoldMessenger.of(context);
+    mensajero.hideCurrentSnackBar();
+    final aviso = mensajero.showSnackBar(SnackBar(
       content: Text('${t['ubicacion']} se guarda como VACÍA', style: const TextStyle(fontWeight: FontWeight.bold)),
       duration: const Duration(seconds: 4),
       backgroundColor: const Color(0xFF334155),
       action: SnackBarAction(label: 'DESHACER', textColor: const Color(0xFFFDE68A), onPressed: () => deshacer = true),
     ));
-    await aviso.closed;
+    aviso.closed.then((_) => cerrado = true);
+    await Future.any([aviso.closed, Future.delayed(const Duration(seconds: 4))]);
+    if (!cerrado && !deshacer) mensajero.hideCurrentSnackBar();
     if (!mounted) return;
     setState(() => _invgenVaciasEnEspera.remove(id));
     if (deshacer) {
