@@ -99,7 +99,10 @@ extension _RfRecepcion on _TerminalRfScreenState {
     String s = raw.trim().toUpperCase();
     if (s.isEmpty) return '';
     // Estante provisorio de Giwi (script 41): "ESTANTE GIWI", "estante_giwi" -> "ESTANTE-GIWI"
-    if (s.replaceAll(RegExp(r'[\s\-_\.]'), '') == 'ESTANTEGIWI') return 'ESTANTE-GIWI';
+    // La etiqueta nueva dice solo ESTANTE (script 175): ESTANTE / ESTANTERÍA = ESTANTE-GIWI (el código interno no cambia)
+    if (const ['ESTANTEGIWI', 'ESTANTE', 'ESTANTERIA', 'ESTANTERÍA'].contains(s.replaceAll(RegExp(r'[\s\-_\.]'), ''))) {
+      return 'ESTANTE-GIWI';
+    }
 
     if (!s.startsWith('LPN') && !s.startsWith('SSCC')) {
       s = s.replaceFirst(RegExp(r'^(RACK|UBICACION|UBI|POSICION|POS)[\s:\-_]*'), '').trim();

@@ -29,6 +29,9 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
     }
   }
 
+  /// Nombre para mostrar: el código ESTANTE-GIWI se ve como «ESTANTERÍA» (el código que se escanea no cambia).
+  String _invgenNombreUbic(dynamic u) => (u ?? '').toString().toUpperCase() == 'ESTANTE-GIWI' ? 'ESTANTERÍA' : (u ?? '').toString();
+
   String _invgenNombreTipo(String t) => t == 'ALTURA' ? 'Altura' : (t == 'PICKING' ? 'Picking' : 'Otras');
 
   Future<void> _abrirTareaInvgen(Map<String, dynamic> t, {bool validada = false}) async {
@@ -49,11 +52,18 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
       }
     }
     if (!mounted) return;
+    final idT = (t['id'] as num).toInt();
+    final miParte = _invgenMiParte(t);
     setState(() {
       _invgenTarea = t;
       _invgenUbicacionValidada = validada;
       _invgenOcupada = null;
-      _invgenBorradores.putIfAbsent((t['id'] as num).toInt(), () => []);
+      // Conteo en equipo (script 174): si ya guardé mi parte, vuelve a la pantalla para seguir o corregirla
+      if (miParte != null && (_invgenBorradores[idT] ?? const []).isEmpty) {
+        _invgenBorradores[idT] = List<Map<String, dynamic>>.from(
+            ((miParte['lineas'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)));
+      }
+      _invgenBorradores.putIfAbsent(idT, () => []);
       _txtInvgenUbic.clear();
       _txtInvgenCodigo.clear();
     });
@@ -621,9 +631,127 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
     }
   }
 
+  // ---------------------------------------------------------------- conteo en equipo (script 174)
+  // Estantería, Farmacia, BE, MK y Merma: varias personas cuentan la misma ubicación; cada una guarda su parte y
+  // cualquiera la cierra sumando todo.
+  bool _invgenEsZonaCompartida(Map<String, dynamic>? t) => t != null && t['zona_compartida'] == true;
+
+  List<Map<String, dynamic>> _invgenPartes(Map<String, dynamic> t) =>
+      List<Map<String, dynamic>>.from(((t['partes'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)));
+
+  Map<String, dynamic>? _invgenMiParte(Map<String, dynamic> t) {
+    final yo = _usuarioRf().toUpperCase();
+    for (final p in _invgenPartes(t)) {
+      if ((p['usuario'] ?? '').toString().toUpperCase() == yo) return p;
+    }
+    return null;
+  }
+
+  List<Map<String, dynamic>> _invgenPartesOtros(Map<String, dynamic> t) {
+    final yo = _usuarioRf().toUpperCase();
+    return _invgenPartes(t).where((p) => (p['usuario'] ?? '').toString().toUpperCase() != yo).toList();
+  }
+
+  List<Map<String, dynamic>> _invgenLineasParaEnviar(List<Map<String, dynamic>> lineas) => lineas
+      .map((l) => <String, dynamic>{
+            'lpn': l['lpn'], 'sku': l['sku'], 'lote': l['lote'], 'vencimiento': l['vencimiento'],
+            'cajas': l['cajas'], 'sueltas': l['sueltas'], 'motivo': l['motivo'],
+            'unidades': l['unidades'], 'detalle_cant': l['detalle_cant'],
+          })
+      .toList();
+
+  String _invgenErrorPartes(Object e) {
+    final m = _mensajeError(e);
+    return m.contains('wms_invgen_parte') ? 'Falta actualizar el sistema (script 174).' : m;
+  }
+
+  /// Guarda MI parte: la ubicación sigue abierta para el resto del equipo.
+  Future<void> _invgenGuardarParte() async {
+    final t = _invgenTarea;
+    if (t == null || _guardandoInvgen) return;
+    final lineas = _invgenLineas;
+    setState(() => _guardandoInvgen = true);
+    try {
+      final res = Map<String, dynamic>.from(await supabase.rpc('wms_invgen_parte_guardar', params: {
+        'p_tarea': t['id'], 'p_lineas': _invgenLineasParaEnviar(lineas), 'p_usuario': _usuarioRf(),
+      }) as Map);
+      _invgenBorradores.remove((t['id'] as num).toInt());
+      _notificar('Su parte de ${t['ubicacion']} quedó guardada (${res['unidades'] ?? 0} UN). '
+          'La ubicación sigue abierta para el equipo.', color: const Color(0xFF047857));
+      setState(() => _invgenTarea = null);
+      await _cargarInvgen();
+    } catch (e, st) {
+      registrarErrorApp('INVENTARIO_GENERAL', e, st);
+      _notificar('No se guardó su parte: ${_invgenErrorPartes(e)}', color: const Color(0xFFB91C1C));
+    } finally {
+      if (mounted) setState(() => _guardandoInvgen = false);
+    }
+  }
+
+  /// Cierra la ubicación sumando las partes de todos (incluida la mía de esta pantalla).
+  Future<void> _invgenCerrarCompartida({required bool vacia}) async {
+    final t = _invgenTarea;
+    if (t == null || _guardandoInvgen) return;
+    final lineas = vacia ? <Map<String, dynamic>>[] : _invgenLineas;
+    final otros = _invgenPartesOtros(t);
+    if (vacia && otros.isNotEmpty) {
+      _notificar('${otros.map((p) => p['usuario']).join(', ')} ya guardó su parte: no está vacía. Ciérrela sumando las partes.',
+          color: Colors.orange);
+      return;
+    }
+    final mias = lineas.fold<int>(0, (s, l) => s + ((l['unidades'] as num?) ?? 0).toInt());
+    final total = mias + otros.fold<int>(0, (s, p) => s + ((p['unidades'] as num?) ?? 0).toInt());
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(vacia ? '${t['ubicacion']} VACÍA' : 'Cerrar ${t['ubicacion']}'),
+        content: Text(vacia
+            ? 'Confirma que la ubicación ${t['ubicacion']} está físicamente vacía.'
+            : 'Se suman las partes del equipo:\n'
+                '${otros.map((p) => '· ${p['usuario']}: ${p['unidades'] ?? 0} UN').join('\n')}${otros.isEmpty ? '' : '\n'}'
+                '· Usted: $mias UN\n\nTotal: $total UN. Confirme que todos terminaron: una vez cerrada no se puede modificar.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('REVISAR')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF047857), foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('CERRAR UBICACIÓN'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _guardandoInvgen = true);
+    try {
+      final res = Map<String, dynamic>.from(await supabase.rpc('wms_invgen_parte_cerrar', params: {
+        'p_tarea': t['id'], 'p_lineas': _invgenLineasParaEnviar(lineas), 'p_usuario': _usuarioRf(),
+      }) as Map);
+      _invgenBorradores.remove((t['id'] as num).toInt());
+      _notificar(
+          res['estado'] == 'RECONTEO'
+              ? '${res['conteo']} cerrado. Control Stock revisará ${t['ubicacion']}.'
+              : '${res['conteo']} cerrado: ${t['ubicacion']} lista.',
+          color: const Color(0xFF047857));
+      setState(() => _invgenTarea = null);
+      await _cargarInvgen();
+    } catch (e, st) {
+      registrarErrorApp('INVENTARIO_GENERAL', e, st);
+      _notificar('No se cerró: ${_invgenErrorPartes(e)}', color: const Color(0xFFB91C1C));
+    } finally {
+      if (mounted) setState(() => _guardandoInvgen = false);
+    }
+  }
+
   Future<void> _invgenGuardar({required bool vacia}) async {
     final t = _invgenTarea;
     if (t == null || _guardandoInvgen) return;
+    if (_invgenEsZonaCompartida(t)) {
+      if (!_invgenUbicacionValidada) {
+        _notificar('Primero escanee la ubicación ${t['ubicacion']}.', color: Colors.orange);
+        return;
+      }
+      return _invgenCerrarCompartida(vacia: vacia);
+    }
     if (!_invgenUbicacionValidada) {
       _notificar('Primero escanee la ubicación ${t['ubicacion']}.', color: Colors.orange);
       return;
@@ -695,6 +823,12 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
       _notificar('${t['ubicacion']} la está contando ${t['en_uso_por']}.', color: Colors.orange);
       return;
     }
+    final compartida = _invgenEsZonaCompartida(t);
+    if (compartida && _invgenPartes(t).isNotEmpty) {
+      _notificar('${_invgenPartes(t).map((p) => p['usuario']).join(', ')} ya guardó su parte de ${t['ubicacion']}: ábrala para cerrarla.',
+          color: Colors.orange);
+      return;
+    }
     try {   // equipo por pasillo (script 163): tomarla primero
       await supabase.rpc('wms_invgen_tomar', params: {'p_tarea': id, 'p_usuario': _usuarioRf()});
     } catch (e) {
@@ -727,9 +861,11 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
       return;
     }
     try {
-      final res = Map<String, dynamic>.from(await supabase.rpc('wms_invgen_registrar', params: {
-        'p_tarea': id, 'p_lineas': [], 'p_vacia': true, 'p_usuario': _usuarioRf(),
-      }) as Map);
+      final res = Map<String, dynamic>.from(compartida
+          ? await supabase.rpc('wms_invgen_parte_cerrar', params: {'p_tarea': id, 'p_lineas': [], 'p_usuario': _usuarioRf()}) as Map
+          : await supabase.rpc('wms_invgen_registrar', params: {
+              'p_tarea': id, 'p_lineas': [], 'p_vacia': true, 'p_usuario': _usuarioRf(),
+            }) as Map);
       _invgenBorradores.remove(id);
       _notificar(res['estado'] == 'RECONTEO'
               ? '${res['conteo'] ?? t['conteo']} guardado VACÍA. El supervisor revisará ${t['ubicacion']}.'
@@ -877,14 +1013,14 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                 leading: Icon(
                   !pend ? Icons.check_circle_rounded : (t['tipo'] == 'PICKING' ? Icons.shopping_basket_outlined : Icons.view_in_ar_outlined),
                   color: !pend ? const Color(0xFF16A34A) : const Color(0xFF4F46E5)),
-                title: Text('${t['ubicacion']}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                title: Text(_invgenNombreUbic(t['ubicacion']), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
                 subtitle: Text(
                   '${t['conteo']} · ${_invgenNombreTipo((t['tipo'] ?? '').toString())}'
                   '${ronda > 1 ? ' · RECONTEO $ronda' : ''}'
                   '${!pend ? (t['resultado'] == 'VACIA' ? ' · VACÍA' : ' · contada') : ''}'
                   '${enCurso ? ' · en curso' : ''}'
                   '${_invgenVaciasEnEspera.contains((t['id'] as num).toInt()) ? ' · guardando VACÍA…' : ''}'
-                  '${pend && (t['en_uso_por'] ?? '').toString().isNotEmpty ? ' · EN USO POR ${t['en_uso_por']}' : (pend && t['compartida'] == true ? ' · equipo' : '')}',
+                  '${pend && (t['en_uso_por'] ?? '').toString().isNotEmpty ? ' · EN USO POR ${t['en_uso_por']}' : (pend && _invgenEsZonaCompartida(t) ? (_invgenPartes(t).isEmpty ? ' · conteo en equipo' : ' · partes: ${_invgenPartes(t).map((p) => '${p['usuario']} ${p['unidades'] ?? 0} UN').join(', ')}') : (pend && t['compartida'] == true ? ' · equipo' : ''))}',
                   style: TextStyle(fontSize: 11, color: ronda > 1 && pend ? const Color(0xFFC2410C) : const Color(0xFF475569),
                       fontWeight: ronda > 1 ? FontWeight.bold : FontWeight.normal),
                 ),
@@ -903,6 +1039,8 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
     final ronda = ((t['ronda'] as num?) ?? 1).toInt();
     final lineas = _invgenLineas;
     final totalUn = lineas.fold<int>(0, (s, l) => s + ((l['unidades'] as num?) ?? 0).toInt());
+    final zonaEquipo = _invgenEsZonaCompartida(t);
+    final otros = zonaEquipo ? _invgenPartesOtros(t) : <Map<String, dynamic>>[];
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 86),
       children: [
@@ -917,7 +1055,7 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
               ),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('${t['ubicacion']}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: Color(0xFF1E1B4B))),
+                  Text(_invgenNombreUbic(t['ubicacion']), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: Color(0xFF1E1B4B))),
                   Text('${t['conteo']} · ${_invgenNombreTipo((t['tipo'] ?? '').toString())}${ronda > 1 ? ' · RECONTEO $ronda' : ''}',
                       style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
                           color: ronda > 1 ? const Color(0xFFC2410C) : const Color(0xFF64748B))),
@@ -1011,7 +1149,7 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                   child: Text('Un LPN completo se abre solo. Sin código de barras: escriba el SKU o parte del nombre y toque la sugerencia (o presione Enter).',
                       style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                 ),
-                if (lineas.isEmpty) ...[
+                if (lineas.isEmpty && otros.isEmpty) ...[
                   const SizedBox(height: 6),
                   SizedBox(
                     width: double.infinity,
@@ -1029,6 +1167,53 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
           ]),
         ),
         const SizedBox(height: 10),
+        if (zonaEquipo)
+          _TarjetaMovil(
+            borderColor: const Color(0xFF99F6E4),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Row(children: [
+                Icon(Icons.groups_rounded, color: Color(0xFF0F766E), size: 20),
+                SizedBox(width: 6),
+                Text('CONTEO EN EQUIPO', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12, color: Color(0xFF0F766E))),
+              ]),
+              const SizedBox(height: 4),
+              const Text('Varias personas cuentan esta ubicación. Cada uno guarda SU PARTE; cuando todos terminen, '
+                  'cualquiera la cierra y el WMS suma todo.', style: TextStyle(fontSize: 11.5, color: Color(0xFF334155))),
+              const SizedBox(height: 6),
+              if (otros.isEmpty)
+                const Text('Nadie más ha guardado su parte todavía.', style: TextStyle(fontSize: 11.5, color: Colors.grey))
+              else
+                ...otros.map((p) => Text('· ${p['usuario']}: ${p['unidades'] ?? 0} UN (${p['lineas_n'] ?? 0} línea(s))',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
+              if (_invgenUbicacionValidada && lineas.isEmpty && otros.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  height: 44,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF047857), foregroundColor: Colors.white),
+                    onPressed: _guardandoInvgen ? null : () => _invgenCerrarCompartida(vacia: false),
+                    icon: const Icon(Icons.done_all_rounded),
+                    label: const Text('CERRAR UBICACIÓN CON LAS PARTES', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ),
+              ],
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: _cargandoInvgen ? null : () async {
+                    await _cargarInvgen();
+                    final id = t['id'];
+                    final nueva = _invgenTareas.where((x) => x['id'] == id);
+                    if (mounted && nueva.isNotEmpty && _invgenTarea != null) setState(() => _invgenTarea = nueva.first);
+                  },
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('Ver partes al día'),
+                ),
+              ),
+            ]),
+          ),
+        if (zonaEquipo) const SizedBox(height: 10),
         if (_invgenUbicacionValidada && lineas.isNotEmpty)
           _TarjetaMovil(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1092,9 +1277,24 @@ extension _RfInventarioGeneral on _TerminalRfScreenState {
                   icon: _guardandoInvgen
                       ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                       : const Icon(Icons.save_rounded),
-                  label: const Text('GUARDAR CONTEO', style: TextStyle(fontWeight: FontWeight.bold)),
+                  label: Text(zonaEquipo ? 'CERRAR UBICACIÓN (SUMA TODO)' : 'GUARDAR CONTEO',
+                      style: const TextStyle(fontWeight: FontWeight.bold)),
                 ),
               ),
+              if (zonaEquipo) ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFF0F766E),
+                        side: const BorderSide(color: Color(0xFF0F766E))),
+                    onPressed: _guardandoInvgen ? null : _invgenGuardarParte,
+                    icon: const Icon(Icons.save_as_outlined),
+                    label: const Text('GUARDAR MI PARTE (SIGUE ABIERTA)', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ),
+              ],
             ]),
           ),
       ],
